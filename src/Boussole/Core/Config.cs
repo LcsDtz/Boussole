@@ -1,0 +1,68 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Boussole.Core;
+
+/// <summary>Une fenêtre rangée sur le plan. Elle est retrouvée d'une session à l'autre par son programme et son titre.</summary>
+public sealed class WindowEntry
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Zone Zone { get; set; }
+    public Slot Slot { get; set; }
+    public RelativeRect Rect { get; set; }
+    public bool Maximized { get; set; }
+    public string ProcessName { get; set; } = "";
+    public string ClassName { get; set; } = "";
+    public string Title { get; set; } = "";
+
+    /// <summary>Position avant sa prise en charge, pour la lui rendre à la fermeture.</summary>
+    public PixelRect? OriginalRect { get; set; }
+    public bool OriginalMaximized { get; set; }
+}
+
+public enum HotkeyModifiers { CtrlAlt, CtrlAltShift, CtrlWinAlt }
+
+public sealed class AppConfig
+{
+    public List<WindowEntry> Windows { get; set; } = [];
+    public HotkeyModifiers Modifiers { get; set; } = HotkeyModifiers.CtrlAlt;
+    public bool EdgeNavigation { get; set; }
+    public int EdgeDelayMs { get; set; } = 400;
+    public string? ScreenName { get; set; }
+}
+
+public static class ConfigStore
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static string DefaultPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Boussole", "config.json");
+
+    public static AppConfig Load(string path)
+    {
+        if (!File.Exists(path)) return new AppConfig();
+        try
+        {
+            return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), Options) ?? new AppConfig();
+        }
+        catch (JsonException)
+        {
+            // Fichier abîmé : on le met de côté plutôt que de l'écraser sans trace.
+            File.Copy(path, path + ".illisible", overwrite: true);
+            return new AppConfig();
+        }
+    }
+
+    public static void Save(string path, AppConfig config)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var temporary = path + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(config, Options));
+        File.Move(temporary, path, overwrite: true);
+    }
+}

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Boussole/Boussole.csproj" />
+  <Project Path="tests/Boussole.Tests/Boussole.Tests.csproj" />
+</Solution>

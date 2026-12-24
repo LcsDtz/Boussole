@@ -1,0 +1,84 @@
+using Boussole.Core;
+
+namespace Boussole.Tests;
+
+/// <summary>Un Windows imaginaire : un écran de 2000×1040 avec une barre des tâches de 40 pixels.</summary>
+internal sealed class FakeWindows : IWindowSystem
+{
+    public sealed class Window
+    {
+        public required nint Handle;
+        public required string Title;
+        public required string Process;
+        public PixelRect Bounds;
+        public bool Minimized, Maximized, Refuses;
+        public bool Visible = true;
+    }
+
+    private static readonly PixelRect Screen = new(0, 0, 2000, 1040);
+    private nint _next = 100;
+
+    public Dictionary<nint, Window> All { get; } = [];
+    public List<string> Log { get; } = [];
+    public PixelRect WorkArea => new(0, 0, 2000, 1000);
+    public nint Foreground { get; set; }
+
+    public Window Open(string title, string process, PixelRect? at = null)
+    {
+        var window = new Window { Handle = _next++, Title = title, Process = process, Bounds = at ?? new PixelRect(100, 100, 800, 600) };
+        All[window.Handle] = window;
+        return window;
+    }
+
+    public WindowInfo Info(Window w) => new(w.Handle, w.Title, w.Process, "Classe", (int)w.Handle);
+
+    public IReadOnlyList<WindowInfo> ListWindows() => All.Values.Where(w => w.Visible).Select(Info).ToList();
+    public bool IsOnScreen(PixelRect r) => Screen.ContainsPoint(r.X + r.Width / 2, r.Y + r.Height / 2);
+    public nint RootOwner(nint handle) => handle;
+    public bool Exists(nint handle) => All.ContainsKey(handle);
+    public bool IsVisible(nint handle) => All.TryGetValue(handle, out var w) && w.Visible;
+    public bool IsMinimized(nint handle) => All.TryGetValue(handle, out var w) && w.Minimized;
+    public bool IsMaximized(nint handle) => All.TryGetValue(handle, out var w) && w.Maximized;
+    public PixelRect GetBounds(nint handle) => All[handle].Bounds;
+
+    public bool Place(nint handle, PixelRect bounds, bool maximized)
+    {
+        var w = All[handle];
+        if (w.Refuses) return false;
+        w.Minimized = false;
+        w.Maximized = maximized;
+        w.Bounds = maximized ? WorkArea : bounds;
+        return true;
+    }
+
+    public bool Park(nint handle)
+    {
+        var w = All[handle];
+        if (w.Refuses) return false;
+        w.Maximized = false;
+        w.Bounds = w.Bounds with { Y = 1240 };
+        return true;
+    }
+
+    public void Restore(nint handle, PixelRect bounds, bool maximized)
+    {
+        var w = All[handle];
+        w.Bounds = bounds;
+        w.Maximized = maximized;
+    }
+
+    public void Raise(nint handle) { }
+    public void Focus(nint handle) => Foreground = handle;
+
+    public void FocusDesktop()
+    {
+        Foreground = 0;
+        Log.Add("bureau");
+    }
+
+    public void Close(nint handle)
+    {
+        Log.Add($"fermer {All[handle].Title} à l'écran={IsOnScreen(All[handle].Bounds)}");
+        All.Remove(handle);
+    }
+}
