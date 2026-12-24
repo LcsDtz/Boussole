@@ -9,8 +9,12 @@ public sealed class WindowEntry
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Zone Zone { get; set; }
-    public Slot Slot { get; set; }
     public RelativeRect Rect { get; set; }
+
+    /// <summary>La place qu'elle occupe vraiment : tout l'écran quand elle est agrandie.</summary>
+    [JsonIgnore]
+    public RelativeRect Area => Maximized ? new RelativeRect(0, 0, 1, 1) : Rect;
+
     public bool Maximized { get; set; }
     public string ProcessName { get; set; } = "";
     public string ClassName { get; set; } = "";
@@ -29,7 +33,13 @@ public sealed class AppConfig
     public HotkeyModifiers Modifiers { get; set; } = HotkeyModifiers.CtrlAlt;
     public bool EdgeNavigation { get; set; }
     public int EdgeDelayMs { get; set; } = 400;
+
+    /// <summary>Distance parcourue par un appui bref, en écrans.</summary>
+    public double ScrollStep { get; set; } = 0.5;
     public string? ScreenName { get; set; }
+
+    /// <summary>Vrai tant que des fenêtres sont prises en charge. Resté vrai au lancement : arrêt brutal.</summary>
+    public bool InUse { get; set; }
 }
 
 public static class ConfigStore

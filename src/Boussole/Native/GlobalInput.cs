@@ -33,6 +33,9 @@ public sealed class HotkeyManager : IDisposable
         _source.AddHook(OnMessage);
     }
 
+    /// <summary>Touche du raccourci, pour savoir quand elle est relâchée.</summary>
+    public static int KeyOf(HotkeyAction action) => (int)Keys.First(k => k.Action == action).Key;
+
     public static string Label(HotkeyModifiers modifiers) => modifiers switch
     {
         HotkeyModifiers.CtrlAltShift => "Ctrl+Alt+Maj",

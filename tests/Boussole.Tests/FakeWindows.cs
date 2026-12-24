@@ -23,6 +23,9 @@ internal sealed class FakeWindows : IWindowSystem
     public PixelRect WorkArea => new(0, 0, 2000, 1000);
     public nint Foreground { get; set; }
 
+    /// <summary>Un second écran, quand un essai en a besoin.</summary>
+    public PixelRect? OtherScreen { get; set; }
+
     public Window Open(string title, string process, PixelRect? at = null)
     {
         var window = new Window { Handle = _next++, Title = title, Process = process, Bounds = at ?? new PixelRect(100, 100, 800, 600) };
@@ -34,21 +37,32 @@ internal sealed class FakeWindows : IWindowSystem
 
     public IReadOnlyList<WindowInfo> ListWindows() => All.Values.Where(w => w.Visible).Select(Info).ToList();
     public bool IsOnScreen(PixelRect r) => Screen.ContainsPoint(r.X + r.Width / 2, r.Y + r.Height / 2);
+    public bool IsShowing(nint handle) =>
+        Screen.Intersects(All[handle].Bounds) || OtherScreen?.Intersects(All[handle].Bounds) == true;
+    public bool IsOnOtherScreen(PixelRect r) => OtherScreen?.ContainsPoint(r.X + r.Width / 2, r.Y + r.Height / 2) == true;
+    public void Unclip(nint handle) { }
     public nint RootOwner(nint handle) => handle;
     public bool Exists(nint handle) => All.ContainsKey(handle);
     public bool IsVisible(nint handle) => All.TryGetValue(handle, out var w) && w.Visible;
     public bool IsMinimized(nint handle) => All.TryGetValue(handle, out var w) && w.Minimized;
     public bool IsMaximized(nint handle) => All.TryGetValue(handle, out var w) && w.Maximized;
     public PixelRect GetBounds(nint handle) => All[handle].Bounds;
+    public PixelRect GetOuterBounds(nint handle) => All[handle].Bounds;
 
-    public bool Place(nint handle, PixelRect bounds, bool maximized)
+    public bool Place(nint handle, PixelRect bounds, bool settled)
     {
         var w = All[handle];
         if (w.Refuses) return false;
         w.Minimized = false;
-        w.Maximized = maximized;
-        w.Bounds = maximized ? WorkArea : bounds;
+        w.Maximized = false;
+        w.Bounds = bounds;
         return true;
+    }
+
+    public void Maximize(nint handle)
+    {
+        All[handle].Maximized = true;
+        All[handle].Bounds = WorkArea;
     }
 
     public bool Park(nint handle)
@@ -67,6 +81,8 @@ internal sealed class FakeWindows : IWindowSystem
         w.Maximized = maximized;
     }
 
+    public void UpdateClip(nint handle) { }
+    public void Recover(nint handle) { }
     public void Raise(nint handle) { }
     public void Focus(nint handle) => Foreground = handle;
 

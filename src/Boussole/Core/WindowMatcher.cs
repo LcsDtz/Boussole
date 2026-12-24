@@ -33,11 +33,13 @@ public static class WindowMatcher
 
     /// <summary>Associe chaque entrée à au plus une fenêtre, les meilleures ressemblances d'abord.</summary>
     public static List<(WindowEntry Entry, WindowInfo Window)> Match(
-        IEnumerable<WindowEntry> entries, IReadOnlyList<WindowInfo> windows)
+        IEnumerable<WindowEntry> entries, IReadOnlyList<WindowInfo> windows,
+        Func<WindowEntry, WindowInfo, bool>? allowed = null)
     {
         var candidates =
             from entry in entries
             from window in windows
+            where allowed?.Invoke(entry, window) ?? true
             let score = Score(entry, window)
             where score > 0
             orderby score descending

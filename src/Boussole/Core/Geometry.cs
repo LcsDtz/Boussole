@@ -2,13 +2,10 @@ using System.Text.Json.Serialization;
 
 namespace Boussole.Core;
 
-/// <summary>Les cinq zones du plan, disposées en croix.</summary>
+/// <summary>Les cinq écrans du plan, disposés en croix.</summary>
 public enum Zone { Center, Up, Down, Left, Right }
 
 public enum Direction { Up, Down, Left, Right }
-
-/// <summary>Emplacements prédéfinis d'une fenêtre dans sa zone.</summary>
-public enum Slot { Full, LeftHalf, RightHalf, TopLeft, BottomLeft, BigRight, Custom }
 
 /// <summary>Rectangle en pixels physiques, coordonnées écran.</summary>
 public readonly record struct PixelRect(int X, int Y, int Width, int Height)
@@ -17,6 +14,16 @@ public readonly record struct PixelRect(int X, int Y, int Width, int Height)
     [JsonIgnore] public int Bottom => Y + Height;
 
     public bool ContainsPoint(int x, int y) => x >= X && x < Right && y >= Y && y < Bottom;
+
+    public bool Intersects(PixelRect other) =>
+        X < other.Right && other.X < Right && Y < other.Bottom && other.Y < Bottom;
+
+    public PixelRect Intersect(PixelRect other)
+    {
+        var x = Math.Max(X, other.X);
+        var y = Math.Max(Y, other.Y);
+        return new PixelRect(x, y, Math.Max(0, Math.Min(Right, other.Right) - x), Math.Max(0, Math.Min(Bottom, other.Bottom) - y));
+    }
 
     public bool IsCloseTo(PixelRect other, int tolerance = 4) =>
         Math.Abs(X - other.X) <= tolerance && Math.Abs(Y - other.Y) <= tolerance &&
@@ -43,44 +50,26 @@ public readonly record struct RelativeRect(double X, double Y, double Width, dou
         r.Height / (double)area.Height);
 }
 
-public static class Slots
-{
-    public static RelativeRect Rect(Slot slot) => slot switch
-    {
-        Slot.LeftHalf => new(0, 0, 0.5, 1),
-        Slot.RightHalf => new(0.5, 0, 0.5, 1),
-        Slot.TopLeft => new(0, 0, 0.3, 0.36),
-        Slot.BottomLeft => new(0, 0.36, 0.3, 0.64),
-        Slot.BigRight => new(0.3, 0, 0.7, 1),
-        _ => new(0, 0, 1, 1),
-    };
-
-    public static string Label(Slot slot) => slot switch
-    {
-        Slot.Full => "Plein écran",
-        Slot.LeftHalf => "Moitié gauche",
-        Slot.RightHalf => "Moitié droite",
-        Slot.TopLeft => "Petit, en haut à gauche",
-        Slot.BottomLeft => "Moyen, en bas à gauche",
-        Slot.BigRight => "Grand, à droite",
-        _ => "Personnalisée",
-    };
-}
-
 public static class ZoneMap
 {
-    /// <summary>Zone voisine dans la direction demandée, ou la zone de départ s'il n'y en a pas.</summary>
-    public static Zone Move(Zone from, Direction direction) => (from, direction) switch
+    /// <summary>Place de l'écran sur le plan, en nombre d'écrans depuis le centre.</summary>
+    public static (int X, int Y) Offset(Zone zone) => zone switch
     {
-        (Zone.Center, Direction.Up) => Zone.Up,
-        (Zone.Center, Direction.Down) => Zone.Down,
-        (Zone.Center, Direction.Left) => Zone.Left,
-        (Zone.Center, Direction.Right) => Zone.Right,
-        (Zone.Up, Direction.Down) => Zone.Center,
-        (Zone.Down, Direction.Up) => Zone.Center,
-        (Zone.Left, Direction.Right) => Zone.Center,
-        (Zone.Right, Direction.Left) => Zone.Center,
-        _ => from,
+        Zone.Up => (0, -1),
+        Zone.Down => (0, 1),
+        Zone.Left => (-1, 0),
+        Zone.Right => (1, 0),
+        _ => (0, 0),
+    };
+
+    public static Zone? At(int x, int y) => (x, y) switch
+    {
+        (0, 0) => Zone.Center,
+        (0, -1) => Zone.Up,
+        (0, 1) => Zone.Down,
+        (-1, 0) => Zone.Left,
+        (1, 0) => Zone.Right,
+        _ => null,
     };
 
     public static string Label(Zone zone) => zone switch

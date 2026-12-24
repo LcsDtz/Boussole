@@ -6,21 +6,29 @@ using Boussole.Core;
 
 namespace Boussole.UI;
 
-/// <summary>Une zone sur la carte, avec les couleurs de la maquette.</summary>
+/// <summary>Un écran du plan sur la carte : son titre et sa miniature, avec les couleurs de la maquette.</summary>
 internal sealed class ZoneCard : Border
 {
-    private readonly Brush _color;
+    private readonly TextBlock _empty = new()
+    {
+        Text = "Vide",
+        Foreground = Brushes.Gray,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
-    public StackPanel Rows { get; } = new();
+    public Zone Zone { get; }
+
+    /// <summary>La miniature de l'écran, où sont posées les mini-fenêtres.</summary>
+    public Canvas Mini { get; } = new();
 
     public ZoneCard(Zone zone, Action go, Action add)
     {
-        _color = new SolidColorBrush(ColorOf(zone));
+        Zone = zone;
         Background = Brushes.White;
-        BorderBrush = _color;
+        BorderBrush = new SolidColorBrush(ColorOf(zone));
         CornerRadius = new CornerRadius(8);
         Margin = new Thickness(6);
-        Padding = new Thickness(10, 8, 10, 8);
 
         var title = new TextBlock
         {
@@ -28,7 +36,7 @@ internal sealed class ZoneCard : Border
             FontSize = 17,
             FontWeight = FontWeights.SemiBold,
             Cursor = Cursors.Hand,
-            ToolTip = "Afficher cette zone",
+            ToolTip = "Afficher cet écran",
             VerticalAlignment = VerticalAlignment.Center,
         };
         title.MouseLeftButtonUp += (_, _) => go();
@@ -38,24 +46,40 @@ internal sealed class ZoneCard : Border
         addButton.Click += (_, _) => add();
         var goButton = new Button { Content = "Aller", Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 0, 6, 0) };
         goButton.Click += (_, _) => go();
+        System.Windows.Automation.AutomationProperties.SetName(addButton, $"Ajouter à {ZoneMap.Label(zone)}");
+        System.Windows.Automation.AutomationProperties.SetName(goButton, $"Aller à {ZoneMap.Label(zone)}");
         DockPanel.SetDock(addButton, Dock.Right);
         DockPanel.SetDock(goButton, Dock.Right);
         header.Children.Add(addButton);
         header.Children.Add(goButton);
         header.Children.Add(title);
 
-        var content = new DockPanel();
-        DockPanel.SetDock(header, Dock.Top);
+        var screen = new Grid();
+        screen.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0xEE, 0xF0, 0xF3)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0xC7, 0xCC, 0xD4)),
+            BorderThickness = new Thickness(1),
+        });
+        screen.Children.Add(_empty);
+        screen.Children.Add(Mini);
+
+        var content = new StackPanel();
         content.Children.Add(header);
-        content.Children.Add(new ScrollViewer { Content = Rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        content.Children.Add(screen);
         Child = content;
+        SetCurrent(false);
     }
 
     public void SetCurrent(bool current)
     {
+        // Bordure et marge intérieure se compensent : la miniature ne bouge pas d'un pixel.
         BorderThickness = new Thickness(current ? 5 : 2);
+        Padding = new Thickness(current ? 7 : 10);
         Background = current ? new SolidColorBrush(Color.FromRgb(0xFF, 0xFB, 0xEB)) : Brushes.White;
     }
+
+    public void SetEmpty(bool empty) => _empty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
 
     private static Color ColorOf(Zone zone) => zone switch
     {

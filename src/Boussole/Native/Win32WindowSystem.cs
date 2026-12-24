@@ -17,6 +17,10 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
         "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Windows.UI.Core.CoreWindow",
     ];
 
+    // Fenêtres que nous avons masquées en partie, et bordures invisibles mesurées.
+    private readonly HashSet<nint> _clipped = [];
+    private readonly Dictionary<nint, (int Left, int Top, int Right, int Bottom)> _borders = [];
+
     public static IReadOnlyList<ScreenInfo> Screens()
     {
         var screens = new List<ScreenInfo>();
@@ -46,6 +50,12 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
 
     public bool IsOnScreen(PixelRect rect) =>
         Screens().Any(s => s.Bounds.ContainsPoint(rect.X + rect.Width / 2, rect.Y + rect.Height / 2));
+
+    public bool IsShowing(nint handle)
+    {
+        var rect = GetOuterBounds(handle);
+        return Screens().Any(s => s.Bounds.Intersects(rect));
+    }
 
     public IReadOnlyList<WindowInfo> ListWindows()
     {
@@ -107,37 +117,104 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
         return frame.ToPixelRect();
     }
 
-    public bool Place(nint handle, PixelRect bounds, bool maximized)
+    public PixelRect GetOuterBounds(nint handle)
+    {
+        GetWindowRect(handle, out var rect);
+        return rect.ToPixelRect();
+    }
+
+    public bool Place(nint handle, PixelRect bounds, bool settled)
     {
         // Une application figée bloquerait Boussole : on la laisse où elle est.
         if (IsHungAppWindow(handle)) return true;
-        if (IsIconic(handle) || IsZoomed(handle)) ShowWindow(handle, SW_SHOWNOACTIVATE);
-
-        var (left, top, right, bottom) = InvisibleBorders(handle);
-        var x = bounds.X - left;
-        var y = bounds.Y - top;
-        var width = bounds.Width + left + right;
-        var height = bounds.Height + top + bottom;
-
-        if (!SetWindowPos(handle, 0, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE)) return false;
-
-        // En changeant d'écran, une application peut se redimensionner elle-même : on insiste une fois.
-        if (GetWindowRect(handle, out var actual) && !actual.ToPixelRect().IsCloseTo(new PixelRect(x, y, width, height), 1))
-            SetWindowPos(handle, 0, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
-
-        if (maximized) ShowWindow(handle, SW_MAXIMIZE);
+        if (!MoveFrame(handle, bounds, settled, out var outer)) return false;
+        Clip(handle, bounds, outer);
         return true;
     }
 
+    private bool MoveFrame(nint handle, PixelRect bounds, bool settled, out PixelRect outer)
+    {
+        if (IsIconic(handle) || IsZoomed(handle)) ShowWindow(handle, SW_SHOWNOACTIVATE);
+
+        var (left, top, right, bottom) = InvisibleBorders(handle);
+        outer = new PixelRect(bounds.X - left, bounds.Y - top, bounds.Width + left + right, bounds.Height + top + bottom);
+        var current = GetOuterBounds(handle);
+        if (current != outer)
+        {
+            var flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            // Pendant un glissement, on n'attend pas les applications lentes.
+            if (!settled) flags |= SWP_ASYNCWINDOWPOS;
+            // Sans changement de taille, l'application n'a rien à redessiner : le mouvement reste fluide.
+            var sameSize = current.Width == outer.Width && current.Height == outer.Height;
+            if (!SetWindowPos(handle, 0, outer.X, outer.Y, outer.Width, outer.Height, flags | (sameSize ? SWP_NOSIZE : 0)))
+                return false;
+
+            // En changeant d'écran, une application peut se redimensionner elle-même : on insiste une fois.
+            if (settled && !GetOuterBounds(handle).IsCloseTo(outer, 1))
+                SetWindowPos(handle, 0, outer.X, outer.Y, outer.Width, outer.Height, flags);
+        }
+
+        return true;
+    }
+
+    public void UpdateClip(nint handle)
+    {
+        var outer = GetOuterBounds(handle);
+        var (left, top, right, bottom) = InvisibleBorders(handle);
+        Clip(handle, new PixelRect(outer.X + left, outer.Y + top, outer.Width - left - right, outer.Height - top - bottom), outer);
+    }
+
+    // Une fenêtre à cheval sur le bord du plan se montrerait sur l'écran voisin : on n'en garde que
+    // la partie située sur l'écran du plan.
+    private void Clip(nint handle, PixelRect visible, PixelRect outer)
+    {
+        var screen = Screen;
+        if (!Screens().Any(other => other.Name != screen.Name && other.Bounds.Intersects(visible)))
+        {
+            Unclip(handle);
+            return;
+        }
+
+        var kept = outer.Intersect(screen.Bounds);
+        var region = CreateRectRgn(kept.X - outer.X, kept.Y - outer.Y, kept.Right - outer.X, kept.Bottom - outer.Y);
+        // En cas de succès, la région appartient désormais à Windows.
+        if (SetWindowRgn(handle, region, true) != 0) _clipped.Add(handle);
+        else DeleteObject(region);
+    }
+
+    public void Unclip(nint handle)
+    {
+        if (_clipped.Remove(handle)) SetWindowRgn(handle, 0, true);
+    }
+
+    public bool IsOnOtherScreen(PixelRect rect)
+    {
+        var plan = Screen.Name;
+        return Screens().Any(s => s.Name != plan && s.Bounds.ContainsPoint(rect.X + rect.Width / 2, rect.Y + rect.Height / 2));
+    }
+
+    public void Recover(nint handle)
+    {
+        if (IsZoomed(handle) || IsIconic(handle) || GetWindowRgnBox(handle, out _) == 0) return;
+        // Un masquage posé par nous concerne toujours une fenêtre qui dépasse de l'écran.
+        var outer = GetOuterBounds(handle);
+        if (Screen.Bounds.Intersect(outer) != outer) SetWindowRgn(handle, 0, true);
+    }
+
     // Windows 10 et 11 ajoutent autour des fenêtres une bordure invisible qu'il faut compenser.
+    // Mesurée une fois : pendant un glissement les deux mesures ne sont pas synchrones.
     private (int Left, int Top, int Right, int Bottom) InvisibleBorders(nint handle)
     {
-        if (!GetWindowRect(handle, out var outer)) return default;
+        if (_borders.TryGetValue(handle, out var known)) return known;
+        if (_clipped.Contains(handle) || !GetWindowRect(handle, out var outer)) return default;
         var frame = GetBounds(handle);
         var borders = (frame.X - outer.Left, frame.Y - outer.Top, outer.Right - frame.Right, outer.Bottom - frame.Bottom);
         var plausible = new[] { borders.Item1, borders.Item2, borders.Item3, borders.Item4 }.All(v => v is >= 0 and <= 32);
-        return plausible ? borders : default;
+        if (!plausible) return default;
+        return _borders[handle] = borders;
     }
+
+    public void Maximize(nint handle) => ShowWindow(handle, SW_MAXIMIZE);
 
     public bool Park(nint handle)
     {
@@ -149,14 +226,19 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
         // Au fond de la pile pour que Windows ne l'active pas à la place d'une fenêtre visible,
         // sauf si elle est « toujours au premier plan » : ce réglage ne doit pas être perdu.
         var flags = SWP_NOSIZE | SWP_NOACTIVATE | (IsTopmost(handle) ? SWP_NOZORDER : 0);
-        return SetWindowPos(handle, HWND_BOTTOM, rect.Left, below, 0, 0, flags);
+        var moved = SetWindowPos(handle, HWND_BOTTOM, rect.Left, below, 0, 0, flags);
+        Unclip(handle);
+        return moved;
     }
 
     public void Restore(nint handle, PixelRect bounds, bool maximized)
     {
+        Unclip(handle);
         if (!IsIconic(handle))
         {
-            Place(handle, bounds, maximized);
+            // Sans masquage : sa place d'origine est peut-être sur un autre écran.
+            if (!IsHungAppWindow(handle)) MoveFrame(handle, bounds, settled: true, out _);
+            if (maximized) Maximize(handle);
             return;
         }
 
@@ -197,15 +279,16 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
     public void Close(nint handle) => PostMessage(handle, WM_CLOSE, 0, 0);
 
     /// <summary>Ramène à l'écran les fenêtres restées hors champ (après un arrêt brutal, par exemple).</summary>
-    public int Rescue()
+    public int Rescue(Func<WindowInfo, bool>? only = null)
     {
         var area = WorkArea;
         var count = 0;
-        foreach (var window in ListWindows())
+        foreach (var window in ListWindows().Where(w => only?.Invoke(w) ?? true))
         {
+            Recover(window.Handle);
             if (IsIconic(window.Handle) || IsOnScreen(GetBounds(window.Handle))) continue;
             var step = 40 * (count % 8);
-            if (Place(window.Handle, new PixelRect(area.X + step, area.Y + step, area.Width * 2 / 3, area.Height * 2 / 3), false))
+            if (Place(window.Handle, new PixelRect(area.X + step, area.Y + step, area.Width * 2 / 3, area.Height * 2 / 3), true))
                 count++;
         }
         return count;

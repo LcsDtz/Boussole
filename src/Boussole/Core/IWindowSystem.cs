@@ -14,22 +14,48 @@ public interface IWindowSystem
     /// <summary>Vrai si le centre du rectangle tombe sur un des écrans.</summary>
     bool IsOnScreen(PixelRect rect);
 
+    /// <summary>Vrai si au moins un bout de la fenêtre est sur un écran.</summary>
+    bool IsShowing(nint handle);
+
+    /// <summary>Vrai si le centre du rectangle tombe sur un autre écran que celui du plan.</summary>
+    bool IsOnOtherScreen(PixelRect rect);
+
     nint Foreground { get; }
     nint RootOwner(nint handle);
     bool Exists(nint handle);
     bool IsVisible(nint handle);
     bool IsMinimized(nint handle);
     bool IsMaximized(nint handle);
+
+    /// <summary>Le cadre que l'on voit.</summary>
     PixelRect GetBounds(nint handle);
 
-    /// <summary>Affiche la fenêtre à l'endroit voulu. Faux si Windows refuse (fenêtre administrateur).</summary>
-    bool Place(nint handle, PixelRect bounds, bool maximized);
+    /// <summary>Le rectangle de la fenêtre, bordures invisibles comprises.</summary>
+    PixelRect GetOuterBounds(nint handle);
+
+    /// <summary>
+    /// Met le cadre visible de la fenêtre à cet endroit, même en partie hors de l'écran ; ce qui déborderait sur
+    /// un autre écran est masqué. « settled » : position d'arrêt, à attendre ; sinon image d'un glissement.
+    /// Faux si Windows refuse (fenêtre administrateur).
+    /// </summary>
+    bool Place(nint handle, PixelRect bounds, bool settled);
+
+    /// <summary>Réajuste le masquage après un déplacement fait à la main.</summary>
+    void UpdateClip(nint handle);
+
+    /// <summary>Retire le masquage que nous avons posé.</summary>
+    void Unclip(nint handle);
+
+    void Maximize(nint handle);
 
     /// <summary>Range la fenêtre hors de tous les écrans.</summary>
     bool Park(nint handle);
 
     /// <summary>Rend la fenêtre à un endroit, sans la rouvrir si elle est réduite.</summary>
     void Restore(nint handle, PixelRect bounds, bool maximized);
+
+    /// <summary>Retire un masquage resté d'une session interrompue.</summary>
+    void Recover(nint handle);
 
     /// <summary>Fait passer la fenêtre devant les autres, sans lui donner le clavier.</summary>
     void Raise(nint handle);

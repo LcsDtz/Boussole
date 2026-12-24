@@ -5,8 +5,8 @@ public sealed class EdgeDetector
 {
     private Direction? _edge;
     private long _since;
-    private bool _fired;
 
+    /// <summary>La direction tant que la souris reste contre le bord, passé le délai ; sinon rien.</summary>
     public Direction? Update(int x, int y, PixelRect screen, bool buttonDown, long now, int delayMs)
     {
         var edge = buttonDown ? null : EdgeAt(x, y, screen);
@@ -14,13 +14,8 @@ public sealed class EdgeDetector
         {
             _edge = edge;
             _since = now;
-            _fired = false;
         }
-        if (edge is null || _fired || now - _since < delayMs) return null;
-
-        // Un seul déclenchement tant que la souris n'a pas quitté le bord.
-        _fired = true;
-        return edge;
+        return edge is not null && now - _since >= delayMs ? edge : null;
     }
 
     // Seule la moitié centrale de chaque bord compte : les coins restent libres

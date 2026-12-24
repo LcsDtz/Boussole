@@ -1,7 +1,8 @@
 # Boussole
 
 Une petite application Windows qui range tes fenêtres sur un plan en croix, plus grand que l'écran.
-Une seule zone est affichée à la fois, et tu passes de l'une à l'autre au clavier ou à la souris.
+Ton écran est une vue sur ce plan : tu la fais glisser au clavier ou à la souris, et le contenu d'à côté entre
+pendant que l'autre sort.
 
 ```
                  ┌───────────┐
@@ -16,14 +17,16 @@ Une seule zone est affichée à la fois, et tu passes de l'une à l'autre au cla
 ```
 
 Les applications ne sont pas intégrées à Boussole : ce sont leurs vraies fenêtres qui sont déplacées.
-Celles des zones non affichées sont rangées sous les écrans, où elles continuent de tourner.
+Celles que la vue ne touche pas sont rangées sous les écrans, où elles continuent de tourner.
 
 ## Lancer
 
 Il faut Windows 10 ou 11 et le [SDK .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0).
 
+Pour obtenir un seul `Boussole.exe`, à poser où tu veux :
+
 ```powershell
-dotnet publish src\Boussole -c Release -o dist
+dotnet publish src\Boussole -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o dist
 ```
 
 ```powershell
@@ -32,23 +35,35 @@ dotnet publish src\Boussole -c Release -o dist
 
 ## Utiliser
 
-1. Ouvre tes applications, puis Boussole : la carte des cinq zones apparaît.
-2. Clique sur **+ Ajouter** dans une zone et choisis une fenêtre.
-   Au centre, la première fenêtre prend la grande case à droite, les deux suivantes les cases de gauche.
-3. Ajuste la case dans la liste déroulante, ou déplace la fenêtre à la souris : sa place est retenue.
+1. Ouvre tes applications, puis Boussole : la carte des cinq écrans apparaît.
+2. Clique sur **+ Ajouter** sur un écran et choisis une fenêtre. Elle garde à peu près sa taille.
+3. Arrange les mini-fenêtres sur la carte.
 
 | Raccourci | Effet |
 |---|---|
-| Ctrl+Alt + flèches | changer de zone |
+| Ctrl+Alt + flèches, appui bref | avancer d'un cran (un demi-écran par défaut) |
+| Ctrl+Alt + flèches, maintenues | faire défiler, et s'arrêter où l'on relâche |
 | Ctrl+Alt + Origine | revenir au centre |
 | Ctrl+Alt + Fin | afficher ou cacher la carte |
 
-La carte permet aussi de régler ou couper le son d'une application, de fermer une fenêtre, ou de la retirer
-du plan. La combinaison de touches, l'écran utilisé et la navigation en poussant la souris contre un bord
-se règlent en haut à droite.
+Sur la carte, chaque application est une mini-fenêtre :
 
-Cliquer sur une application rangée dans la barre des tâches, ou la choisir avec Alt+Tab, mène à sa zone.
-Fermer Boussole rend à chaque fenêtre la place qu'elle avait avant.
+| Geste | Effet |
+|---|---|
+| glisser | la déplacer, même d'un écran à l'autre |
+| tirer un bord ou un coin | la redimensionner |
+| bouton son, en haut à gauche | ouvrir le réglage du volume |
+| croix, en haut à droite | fermer l'application |
+| double-clic | aller la voir |
+| clic droit | tailles toutes prêtes, envoyer ailleurs, retirer du plan sans fermer |
+
+Le cadre rouge pointillé montre ce que ton écran affiche. **Clear** rend à chaque fenêtre la place qu'elle avait
+avant et vide les cinq écrans, sans rien fermer. Fermer Boussole rend aussi les places, mais garde le plan.
+
+La combinaison de touches, la longueur d'un cran, l'écran utilisé et le défilement en poussant la souris contre
+un bord se règlent en haut à droite.
+
+Cliquer sur une application rangée dans la barre des tâches, ou la choisir avec Alt+Tab, fait glisser jusqu'à elle.
 
 ## Limites
 
@@ -61,13 +76,15 @@ Fermer Boussole rend à chaque fenêtre la place qu'elle avait avant.
 - **Fermer** agit comme la croix de la fenêtre : certaines applications (Discord, par exemple) restent dans
   la zone de notification.
 - **Taille** : certaines applications refusent de devenir plus petites qu'un minimum et débordent de leur case.
-- **Deux écrans** : le plan n'occupe qu'un écran. Le bord qui touche l'autre écran est difficile à atteindre
-  avec la souris.
+- **Fluidité** : ce sont de vraies fenêtres qu'on déplace ; une application lourde peut suivre avec un léger retard.
+- **Deux écrans** : le plan n'occupe qu'un écran. Ce qui sort du côté de l'autre écran est masqué au bord ; pendant
+  qu'elle est à cheval, une fenêtre à bordure Windows classique peut changer un peu d'aspect. Une fenêtre du plan
+  emmenée à la main sur l'autre écran y reste jusqu'au prochain défilement.
 
 ## En cas de problème
 
-Si Boussole est arrêtée brutalement, des fenêtres peuvent rester hors écran. Relancer Boussole les
-reprend en main ; sinon, cette commande les ramène toutes :
+Si Boussole est arrêtée brutalement, des fenêtres peuvent rester hors écran ou coupées. Relancer Boussole les
+reprend en main ; sinon, cette commande les ramène :
 
 ```powershell
 .\dist\Boussole.exe --rescue
@@ -78,9 +95,9 @@ Les réglages sont dans `%APPDATA%\Boussole\config.json`.
 ## Développer
 
 ```
-src/Boussole/Core     le plan : zones, cases, navigation, reconnaissance des fenêtres
+src/Boussole/Core     le plan : la vue qui glisse, la géométrie de la carte, la reconnaissance des fenêtres
 src/Boussole/Native   Windows : fenêtres, son, raccourcis
-src/Boussole/UI       la carte et l'indicateur de zone
+src/Boussole/UI       la carte, les mini-fenêtres et l'indicateur de position
 tests/Boussole.Tests  essais, sans aucun paquet externe
 ```
 
@@ -88,7 +105,8 @@ tests/Boussole.Tests  essais, sans aucun paquet externe
 dotnet run --project tests\Boussole.Tests
 ```
 
-Avec `--windows`, les essais ouvrent en plus quelques vraies fenêtres pendant une trentaine de secondes :
+Avec `--windows`, les essais ouvrent en plus de vraies fenêtres pendant environ une minute et simulent un court
+appui sur Ctrl+Alt+→. Ferme Boussole avant et ne touche pas au clavier pendant ce temps :
 
 ```powershell
 dotnet run --project tests\Boussole.Tests -- --windows

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using Boussole.Core;
 using static Boussole.Native.NativeMethods;
@@ -11,8 +12,20 @@ namespace Boussole.UI;
 /// <summary>Petite croix affichée un instant pour dire où l'on est. Elle ne prend ni le clavier ni les clics.</summary>
 internal sealed class HudWindow : Window
 {
-    private readonly Dictionary<Zone, Border> _cells = [];
-    private readonly TextBlock _label = new() { Foreground = Brushes.White, FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center };
+    private const double CellWidth = 40;
+    private const double CellHeight = 30;
+
+    private readonly Rectangle _view = new()
+    {
+        Width = CellWidth - 4,
+        Height = CellHeight - 4,
+        RadiusX = 4,
+        RadiusY = 4,
+        Fill = new SolidColorBrush(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF)),
+        Stroke = Brushes.White,
+        StrokeThickness = 2,
+    };
+    private readonly TextBlock _label = new() { Foreground = Brushes.White, FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(900) };
 
     public HudWindow()
@@ -25,25 +38,28 @@ internal sealed class HudWindow : Window
         ShowActivated = false;
         Focusable = false;
         Width = 160;
-        Height = 170;
+        Height = 150;
 
-        var grid = new Grid { Width = 120, Height = 108 };
-        for (var i = 0; i < 3; i++)
+        var map = new Canvas { Width = CellWidth * 3, Height = CellHeight * 3 };
+        foreach (var zone in Enum.GetValues<Zone>())
         {
-            grid.ColumnDefinitions.Add(new ColumnDefinition());
-            grid.RowDefinitions.Add(new RowDefinition());
+            var (x, y) = ZoneMap.Offset(zone);
+            var cell = new Rectangle
+            {
+                Width = CellWidth - 4,
+                Height = CellHeight - 4,
+                RadiusX = 4,
+                RadiusY = 4,
+                Fill = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
+            };
+            Canvas.SetLeft(cell, (x + 1) * CellWidth + 2);
+            Canvas.SetTop(cell, (y + 1) * CellHeight + 2);
+            map.Children.Add(cell);
         }
-        foreach (var (zone, row, column) in new[] { (Zone.Up, 0, 1), (Zone.Left, 1, 0), (Zone.Center, 1, 1), (Zone.Right, 1, 2), (Zone.Down, 2, 1) })
-        {
-            var cell = new Border { Margin = new Thickness(3), CornerRadius = new CornerRadius(4) };
-            Grid.SetRow(cell, row);
-            Grid.SetColumn(cell, column);
-            grid.Children.Add(cell);
-            _cells[zone] = cell;
-        }
+        map.Children.Add(_view);
 
         var content = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        content.Children.Add(grid);
+        content.Children.Add(map);
         content.Children.Add(_label);
         Content = new Border
         {
@@ -59,18 +75,22 @@ internal sealed class HudWindow : Window
         };
     }
 
-    public void Flash(Zone current, PixelRect area)
+    /// <summary>Montre ce que l'écran regarde sur la croix, y compris à cheval entre deux écrans.</summary>
+    public void Flash(Camera camera, PixelRect area)
     {
-        foreach (var (zone, cell) in _cells)
-            cell.Background = zone == current ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF));
-        _label.Text = ZoneMap.Label(current);
+        Canvas.SetLeft(_view, (camera.X + 1) * CellWidth + 2);
+        Canvas.SetTop(_view, (camera.Y + 1) * CellHeight + 2);
+        _label.Text = ZoneMap.Label(camera.Nearest);
 
-        Show();
-        var handle = new WindowInteropHelper(this).Handle;
-        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var x = area.X + (area.Width - (int)(Width * scale)) / 2;
-        var y = area.Bottom - (int)((Height + 40) * scale);
-        SetWindowPos(handle, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        if (!IsVisible)
+        {
+            Show();
+            var handle = new WindowInteropHelper(this).Handle;
+            var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            var x = area.X + (area.Width - (int)(Width * scale)) / 2;
+            var y = area.Bottom - (int)((Height + 40) * scale);
+            SetWindowPos(handle, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        }
 
         _timer.Stop();
         _timer.Start();

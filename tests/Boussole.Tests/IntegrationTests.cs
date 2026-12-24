@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Boussole.Core;
 using Boussole.Native;
+using static Boussole.Tests.Dummies;
 
 namespace Boussole.Tests;
 
@@ -13,71 +14,146 @@ internal static class IntegrationTests
     public static void Run()
     {
         Console.WriteLine("Vraies fenêtres");
-        var processes = new List<Process>();
+        using var dummies = new Dummies();
         var system = new Win32WindowSystem();
         var config = new AppConfig();
         var board = new Board(system, config);
+
+        var a = dummies.Open("Essai A");
+        var b = dummies.Open("Essai B");
+        var c = dummies.Open("Essai C", "--sound");
+        var originals = new[] { a, b, c }.ToDictionary(w => w.Handle, w => system.GetBounds(w.Handle));
+        var screen = system.Screen.Bounds;
+        var area = system.WorkArea;
+        var leftNeighbour = Win32WindowSystem.Screens().Any(s => s.Bounds.Right <= screen.X);
+        WindowEntry entryA = null!, entryB = null!, entryC = null!;
+
+        // Les bordures invisibles de A, mesurées tant qu'elle n'est pas masquée.
+        var frame = system.GetBounds(a.Handle);
+        var outer = system.GetOuterBounds(a.Handle);
+        var (border, extraWidth) = (frame.X - outer.X, outer.Width - frame.Width);
+
+        var placeA = new RelativeRect(0.05, 0.05, 0.5, 0.8);
+        var placeB = new RelativeRect(0.05, 0.1, 0.5, 0.7);
+        PixelRect View(RelativeRect rect, double x = 0) => (rect with { X = rect.X + x }).ToPixels(area);
+
         try
         {
-            var a = Open(processes, system, "Essai A");
-            var b = Open(processes, system, "Essai B");
-            var c = Open(processes, system, "Essai C", "--sound");
-            var originals = new[] { a, b, c }.ToDictionary(w => w.Handle, w => system.GetBounds(w.Handle));
-            WindowEntry entryA = null!, entryB = null!, entryC = null!;
-
-            Check.Run("les fenêtres ajoutées vont dans leur case, ou hors de tous les écrans", () =>
+            Check.Run("une fenêtre ajoutée garde sa taille ; les autres écrans sont rangés", () =>
             {
                 entryA = board.Add(a, Zone.Center);
-                entryB = board.Add(b, Zone.Left);
-                entryC = board.Add(c, Zone.Down);
                 Settle();
-                Near(Slots.Rect(Slot.BigRight).ToPixels(system.WorkArea), system.GetBounds(a.Handle), "A");
+                var size = system.GetBounds(a.Handle);
+                // Jamais moins d'un cinquième de l'écran en largeur, pour rester utilisable sur la carte.
+                var width = Math.Max(originals[a.Handle].Width, area.Width / 5);
+                Check.True(Math.Abs(size.Width - width) <= 3, $"taille {size}");
+                entryB = board.Add(b, Zone.Right);
+                entryC = board.Add(c, Zone.Down);
+                board.Move(entryA, Zone.Center, placeA);
+                board.Move(entryB, Zone.Right, placeB);
+                board.Move(entryC, Zone.Down, placeA);
+                Settle();
+                Near(View(placeA), system.GetBounds(a.Handle), "A");
                 Hidden(system, b, "B");
                 Hidden(system, c, "C");
             });
 
-            Check.Run("changer de zone échange les fenêtres", () =>
+            Check.Run("le défilement est progressif : la droite entre pendant que le centre sort", () =>
             {
-                board.Move(Direction.Left);
+                board.Press(Direction.Right);
+                var seen = new List<int>();
+                var watch = Stopwatch.StartNew();
+                var last = 0.0;
+                var released = false;
+                while (watch.Elapsed.TotalSeconds < 3)
+                {
+                    Thread.Sleep(15);
+                    var now = watch.Elapsed.TotalSeconds;
+                    if (!released && now > 0.12)
+                    {
+                        board.Release();
+                        released = true;
+                    }
+                    var moving = board.Advance(Math.Min(now - last, 0.05));
+                    last = now;
+                    seen.Add(system.GetOuterBounds(a.Handle).X);
+                    if (!moving) break;
+                }
                 Settle();
-                Near(system.WorkArea, system.GetBounds(b.Handle), "B");
+                Check.True(seen.Distinct().Count() >= 5, $"positions vues : {string.Join(" ", seen.Distinct())}");
+                Check.True(seen.Zip(seen.Skip(1)).All(p => p.Second <= p.First + 2), $"retour en arrière : {string.Join(" ", seen)}");
+                var expected = View(placeA, -0.5);
+                Check.True(Math.Abs(system.GetOuterBounds(a.Handle).X - (expected.X - border)) <= 3, $"A : {system.GetOuterBounds(a.Handle)}");
+                Check.True(Math.Abs(system.GetOuterBounds(a.Handle).Width - (expected.Width + extraWidth)) <= 3, "largeur de A changée");
+                Near(View(placeB, 0.5), system.GetBounds(b.Handle), "B");
+            });
+
+            Check.Run("ce qui sort à gauche ne déborde pas sur l'écran voisin", () =>
+            {
+                if (!leftNeighbour)
+                {
+                    Check.True(!HasRegion(a.Handle), "masquage inutile");
+                    return;
+                }
+                Check.True(HasRegion(a.Handle), "A n'est pas masquée");
+                var bounds = system.GetOuterBounds(a.Handle);
+                var y = bounds.Y + bounds.Height / 2;
+                Check.True(bounds.X < screen.X - 40, "A ne dépasse pas");
+                Check.True(At(screen.X - 30, y) != a.Handle, "A se voit sur l'écran de gauche");
+                board.Release();
+                Check.True(At(screen.X + 30, y) == a.Handle, "A ne se voit plus sur l'écran principal");
+            });
+
+            Check.Run("un écran plus loin, le centre a disparu et le masquage est retiré", () =>
+            {
+                Tap(board, Direction.Right);
                 Hidden(system, a, "A");
+                Check.True(!HasRegion(a.Handle), "masquage resté sur A");
+                Near(View(placeB), system.GetBounds(b.Handle), "B");
+                Check.Equal(Zone.Right, board.Current, "écran");
+                Tap(board, Direction.Left);
+                Tap(board, Direction.Left);
+                Near(View(placeA), system.GetBounds(a.Handle), "A revenue");
+                Check.True(!HasRegion(a.Handle), "masquage resté sur A au retour");
+                Hidden(system, b, "B");
             });
 
             Check.Run("une position choisie à la main est retrouvée", () =>
             {
-                var area = system.WorkArea;
-                var chosen = new PixelRect(area.X + 120, area.Y + 90, 900, 600);
-                system.Place(b.Handle, chosen, false);
-                Settle();
-                board.Move(Direction.Right);
-                Settle();
-                Hidden(system, b, "B");
-                board.Move(Direction.Left);
-                Settle();
-                Near(chosen, system.GetBounds(b.Handle), "B");
-                Check.Equal(Slot.Custom, entryB.Slot, "case");
+                var chosen = new PixelRect(area.X + 320, area.Y + 90, 900, 600);
+                system.Place(a.Handle, chosen, true);
+                board.Capture();
+                Tap(board, Direction.Left);
+                Tap(board, Direction.Left);
+                Hidden(system, a, "A");
+                Tap(board, Direction.Right);
+                Tap(board, Direction.Right);
+                Near(chosen, system.GetBounds(a.Handle), "A");
             });
 
             Check.Run("une fenêtre agrandie le reste en revenant", () =>
             {
-                system.Place(b.Handle, system.GetBounds(b.Handle), true);
+                system.Maximize(a.Handle);
                 Settle();
-                board.Move(Direction.Right);
+                board.Capture();
+                Check.Equal(new RelativeRect(0, 0, 1, 1), entryA.Area, "sur la carte");
+                Tap(board, Direction.Left);
+                Tap(board, Direction.Right);
+                Check.True(system.IsMaximized(a.Handle), "A devrait être agrandie");
+                board.Move(entryA, Zone.Center, placeA);
                 Settle();
-                Hidden(system, b, "B");
-                board.Move(Direction.Left);
-                Settle();
-                Check.True(system.IsMaximized(b.Handle), "B devrait être agrandie");
+                Check.True(!system.IsMaximized(a.Handle), "encore agrandie");
+                Near(View(placeA), system.GetBounds(a.Handle), "A recadrée");
             });
 
-            Check.Run("activer une fenêtre rangée mène à sa zone", () =>
+            Check.Run("activer une fenêtre rangée fait glisser jusqu'à elle", () =>
             {
                 Settle();
                 board.HandleActivated(c.Handle);
-                Settle();
-                Check.Equal(Zone.Down, board.Current, "zone");
-                Near(system.WorkArea, system.GetBounds(c.Handle), "C");
+                Check.True(board.Camera.Moving, "aucun mouvement");
+                Glide(board);
+                Check.Equal(Zone.Down, board.Current, "écran");
+                Near(View(placeA), system.GetBounds(c.Handle), "C");
             });
 
             Check.Run("le volume et la coupure du son d'une application fonctionnent", () =>
@@ -101,19 +177,45 @@ internal static class IntegrationTests
                 }
             });
 
-            Check.Run("en quittant, les fenêtres retrouvent leur place", () =>
+            Check.Run("après un arrêt brutal, le relancement retire le masquage", () =>
             {
-                board.RestoreAll();
+                Tap(board, Direction.Up);      // retour au centre
+                Tap(board, Direction.Right);   // à cheval : A dépasse à gauche
+                Check.Equal(leftNeighbour, HasRegion(a.Handle), "masquage avant l'arrêt");
+                // Un second Boussole, avec la même configuration, comme après un arrêt brutal.
+                var restarted = new Board(new Win32WindowSystem(), config);
+                restarted.Refresh();
+                Settle();
+                Check.True(!HasRegion(a.Handle), "masquage resté");
+                Near(View(placeA), system.GetBounds(a.Handle), "A");
+            });
+
+            Check.Run("Clear remet les fenêtres comme avant et vide les écrans", () =>
+            {
+                board.Clear();
                 Settle();
                 Near(originals[a.Handle], system.GetBounds(a.Handle), "A");
                 Near(originals[b.Handle], system.GetBounds(b.Handle), "B");
                 Near(originals[c.Handle], system.GetBounds(c.Handle), "C");
+                Check.True(new[] { a, b, c }.All(w => !HasRegion(w.Handle)), "masquage resté");
+                Check.Equal(0, config.Windows.Count, "cases");
+            });
+
+            Check.Run("en quittant, les fenêtres retrouvent leur place", () =>
+            {
+                entryA = board.Add(a, Zone.Center);
+                board.Add(b, Zone.Left);
+                Settle();
+                board.RestoreAll();
+                Settle();
+                Near(originals[a.Handle], system.GetBounds(a.Handle), "A");
+                Near(originals[b.Handle], system.GetBounds(b.Handle), "B");
             });
 
             Check.Run("fermer depuis le plan ferme l'application", () =>
             {
                 board.Close(entryA);
-                Check.True(processes[0].WaitForExit(5000), "la fenêtre A est toujours ouverte");
+                Check.True(dummies.Exited(a), "la fenêtre A est toujours ouverte");
             });
 
             Check.Run("le rattrapage ramène une fenêtre perdue hors écran", () =>
@@ -121,48 +223,39 @@ internal static class IntegrationTests
                 system.Park(b.Handle);
                 Settle();
                 Hidden(system, b, "B");
-                Check.True(system.Rescue() >= 1, "rien à rattraper");
+                // Limité aux fenêtres d'essai : les vôtres ne doivent pas bouger.
+                Check.True(system.Rescue(w => w.Title.StartsWith("Essai ")) >= 1, "rien à rattraper");
                 Settle();
                 Check.True(system.IsOnScreen(system.GetBounds(b.Handle)), "B toujours hors écran");
             });
         }
         finally
         {
-            foreach (var process in processes.Where(p => !p.HasExited)) process.Kill();
+            board.RestoreAll();
         }
-    }
-
-    private static WindowInfo Open(List<Process> processes, Win32WindowSystem system, string title, params string[] options)
-    {
-        var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
-        start.ArgumentList.Add("--dummy");
-        start.ArgumentList.Add(title);
-        foreach (var option in options) start.ArgumentList.Add(option);
-        var process = Process.Start(start)!;
-        processes.Add(process);
-
-        for (var i = 0; i < 100; i++)
-        {
-            Thread.Sleep(100);
-            var window = system.ListWindows().FirstOrDefault(w => w.ProcessId == process.Id && w.Title == title);
-            if (window is null) continue;
-            Thread.Sleep(600);
-            return window;
-        }
-        throw new InvalidOperationException($"La fenêtre {title} n'est pas apparue.");
     }
 
     private static void Settle() => Thread.Sleep(700);
 
-    private static void Near(PixelRect expected, PixelRect actual, string what) =>
-        Check.True(expected.IsCloseTo(actual, 3), $"{what} : attendu {expected}, obtenu {actual}");
-
-    private static void Hidden(Win32WindowSystem system, WindowInfo window, string what)
+    private static void Tap(Board board, Direction direction)
     {
-        var bounds = system.GetBounds(window.Handle);
-        var visible = Win32WindowSystem.Screens().Any(s =>
-            bounds.X < s.Bounds.Right && s.Bounds.X < bounds.Right &&
-            bounds.Y < s.Bounds.Bottom && s.Bounds.Y < bounds.Bottom);
-        Check.True(!visible, $"{what} visible sur un écran : {bounds}");
+        board.Press(direction);
+        board.Release();
+        Glide(board);
+    }
+
+    private static void Glide(Board board)
+    {
+        var watch = Stopwatch.StartNew();
+        var last = 0.0;
+        while (watch.Elapsed.TotalSeconds < 5)
+        {
+            Thread.Sleep(15);
+            var now = watch.Elapsed.TotalSeconds;
+            var moving = board.Advance(Math.Min(now - last, 0.05));
+            last = now;
+            if (!moving) break;
+        }
+        Settle();
     }
 }

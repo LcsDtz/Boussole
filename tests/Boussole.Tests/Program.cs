@@ -26,7 +26,13 @@ internal static class Program
         }
 
         UnitTests.Run();
-        if (args.Contains("--windows")) IntegrationTests.Run();
+        if (args.Contains("--windows"))
+        {
+            IntegrationTests.Run();
+            // « --capture <fichier.png> » enregistre l'image de la carte pendant les essais.
+            var index = Array.IndexOf(args, "--capture");
+            UiTests.Run(index >= 0 && index + 1 < args.Length ? args[index + 1] : null);
+        }
         return Check.Summary();
     }
 
