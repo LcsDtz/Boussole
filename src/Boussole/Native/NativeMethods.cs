@@ -12,7 +12,7 @@ internal static class NativeMethods
     public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10,
         SWP_ASYNCWINDOWPOS = 0x4000;
     public const nint HWND_BOTTOM = 1, HWND_TOPMOST = -1, HWND_NOTOPMOST = -2;
-    public const int SW_SHOWNOACTIVATE = 4, SW_MAXIMIZE = 3, SW_SHOWMINNOACTIVE = 7;
+    public const int SW_SHOWNOACTIVATE = 4, SW_MAXIMIZE = 3, SW_SHOWMINNOACTIVE = 7, SW_RESTORE = 9;
     public const uint GW_OWNER = 4, GA_ROOTOWNER = 3;
     public const uint WM_CLOSE = 0x10, WM_GETICON = 0x7F, WM_HOTKEY = 0x312;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
@@ -90,6 +90,8 @@ internal static class NativeMethods
     [DllImport("user32.dll")] public static extern nint SetWinEventHook(uint min, uint max, nint module, WinEventProc callback, uint processId, uint threadId, uint flags);
     [DllImport("user32.dll")] public static extern bool UnhookWinEvent(nint hook);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
+    [DllImport("user32.dll")] public static extern nint WindowFromPoint(POINT point);
+    [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")] public static extern uint MapVirtualKey(uint code, uint mapType);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(nint hdc, nint clip, MonitorEnumProc callback, nint data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(nint monitor, ref MONITORINFOEX info);

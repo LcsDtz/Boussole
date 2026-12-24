@@ -26,6 +26,8 @@ internal sealed class HudWindow : Window
         StrokeThickness = 2,
     };
     private readonly TextBlock _label = new() { Foreground = Brushes.White, FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly Dictionary<Zone, Rectangle> _cells = [];
+    private readonly TextBlock _lock = new() { Text = "🔒", FontSize = 14, Foreground = Brushes.White, Width = CellWidth, TextAlignment = TextAlignment.Center };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(900) };
 
     public HudWindow()
@@ -55,8 +57,12 @@ internal sealed class HudWindow : Window
             Canvas.SetLeft(cell, (x + 1) * CellWidth + 2);
             Canvas.SetTop(cell, (y + 1) * CellHeight + 2);
             map.Children.Add(cell);
+            _cells[zone] = cell;
         }
         map.Children.Add(_view);
+        Canvas.SetLeft(_lock, CellWidth);
+        Canvas.SetTop(_lock, CellHeight + 5);
+        map.Children.Add(_lock);
 
         var content = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         content.Children.Add(map);
@@ -76,8 +82,11 @@ internal sealed class HudWindow : Window
     }
 
     /// <summary>Montre ce que l'écran regarde sur la croix, y compris à cheval entre deux écrans.</summary>
-    public void Flash(Camera camera, PixelRect area)
+    public void Flash(Camera camera, AppConfig config, PixelRect area)
     {
+        // Les côtés désactivés s'effacent ; le cadenas dit que le milieu ne bouge pas.
+        foreach (var (zone, cell) in _cells) cell.Opacity = config.IsOpen(zone) ? 1 : 0.2;
+        _lock.Visibility = config.LockCenter ? Visibility.Visible : Visibility.Collapsed;
         Canvas.SetLeft(_view, (camera.X + 1) * CellWidth + 2);
         Canvas.SetTop(_view, (camera.Y + 1) * CellHeight + 2);
         _label.Text = ZoneMap.Label(camera.Nearest);

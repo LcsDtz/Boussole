@@ -72,6 +72,22 @@ public static class ZoneMap
         _ => null,
     };
 
+    /// <summary>Les côtés de l'écran du plan où se trouve un autre écran : ce qui sort par là s'y verrait.</summary>
+    public static IReadOnlyCollection<Zone> Neighbours(PixelRect plan, IEnumerable<PixelRect> others)
+    {
+        var sides = new HashSet<Zone>();
+        foreach (var other in others)
+        {
+            var beside = other.Y < plan.Bottom && plan.Y < other.Bottom;
+            var stacked = other.X < plan.Right && plan.X < other.Right;
+            if (beside && other.Right <= plan.X) sides.Add(Zone.Left);
+            if (beside && other.X >= plan.Right) sides.Add(Zone.Right);
+            if (stacked && other.Bottom <= plan.Y) sides.Add(Zone.Up);
+            if (stacked && other.Y >= plan.Bottom) sides.Add(Zone.Down);
+        }
+        return sides;
+    }
+
     public static string Label(Zone zone) => zone switch
     {
         Zone.Up => "Haut",

@@ -33,6 +33,7 @@ internal sealed class MapEditor
         Visibility = Visibility.Collapsed,
     };
     private string _signature = "";
+    private IReadOnlyCollection<Zone> _neighbours = [];
     private Drag? _drag;
 
     public Dictionary<Guid, WindowTile> Tiles { get; } = [];
@@ -44,6 +45,8 @@ internal sealed class MapEditor
     public event Action<WindowEntry, Zone, RelativeRect>? MoveRequested;
     public event Action<WindowEntry>? RemoveRequested;
     public event Action<WindowEntry>? CloseRequested;
+    public event Action? LockRequested;
+    public event Action<Zone>? SideRequested;
 
     public MapEditor(Board board, Grid surface, Grid map, Canvas overlay, AudioMixer mixer, double aspect)
     {
@@ -55,7 +58,11 @@ internal sealed class MapEditor
             [(Zone.Up, 0, 1), (Zone.Left, 1, 0), (Zone.Center, 1, 1), (Zone.Right, 1, 2), (Zone.Down, 2, 1)];
         foreach (var (zone, row, column) in places)
         {
-            var card = new ZoneCard(zone, () => GoRequested?.Invoke(zone, 0), () => AddRequested?.Invoke(zone));
+            var card = new ZoneCard(zone, () => GoRequested?.Invoke(zone, 0), () => AddRequested?.Invoke(zone), () =>
+            {
+                if (zone == Zone.Center) LockRequested?.Invoke();
+                else SideRequested?.Invoke(zone);
+            });
             Grid.SetRow(card, row);
             Grid.SetColumn(card, column);
             map.Children.Add(card);
@@ -85,14 +92,17 @@ internal sealed class MapEditor
         _signature = "";
     }
 
+    /// <summary>Les côtés de l'écran utilisé derrière lesquels se trouve un autre écran.</summary>
+    public void SetNeighbours(IReadOnlyCollection<Zone> sides) => _neighbours = sides;
+
     /// <summary>Recrée les mini-fenêtres si le contenu du plan a changé.</summary>
     public void Rebuild()
     {
         // Reconstruire pendant un glissement ferait disparaître ce qu'on tient : ce sera fait au lâcher.
         if (IsDragging) return;
 
-        var signature = string.Join(";", _board.Config.Windows.Select(e =>
-            $"{e.Id}:{e.Zone}:{e.Area}:{_board.HandleOf(e)}"));
+        var signature = string.Join(",", _board.Config.DisabledSides) + "|" +
+            string.Join(";", _board.Config.Windows.Select(e => $"{e.Id}:{e.Zone}:{e.Area}:{_board.HandleOf(e)}"));
         if (signature != _signature)
         {
             _signature = signature;
@@ -113,6 +123,7 @@ internal sealed class MapEditor
 
         foreach (var (zone, card) in _cards)
         {
+            card.SetState(_board.Config, _neighbours.Contains(zone));
             card.SetCurrent(zone == _board.Current);
             card.SetEmpty(card.Mini.Children.Count == 0);
         }
@@ -137,7 +148,8 @@ internal sealed class MapEditor
             var app = AppNames.For(handle, entry.ProcessName);
             var title = AppNames.ShortTitle(handle != 0 ? Win32WindowSystem.TitleOf(handle) : entry.Title, app);
             var blocked = _board.IsBlocked(entry);
-            var problem = handle == 0 ? "pas ouverte"
+            var problem = !_board.Config.IsOpen(entry.Zone) ? "côté désactivé"
+                : handle == 0 ? "pas ouverte"
                 : blocked ? "⚠ administrateur : déplacement refusé"
                 : !NativeMethods.IsWindowVisible(handle) ? "masquée (zone de notification)"
                 : null;
@@ -203,7 +215,7 @@ internal sealed class MapEditor
         menu.Items.Add(sizes);
 
         var send = new MenuItem { Header = "Envoyer vers" };
-        foreach (var zone in Enum.GetValues<Zone>().Where(z => z != entry.Zone))
+        foreach (var zone in Enum.GetValues<Zone>().Where(z => z != entry.Zone && _board.Config.IsOpen(z)))
             send.Items.Add(Item(ZoneMap.Label(zone), () => MoveRequested?.Invoke(entry, zone,
                 Editing.FindSpot(entry.Area.Width, entry.Area.Height, _board.RectsIn(zone, entry)))));
         menu.Items.Add(send);
@@ -265,7 +277,7 @@ internal sealed class MapEditor
         {
             drag.Zone = entry.Zone;
             drag.Rect = Editing.Resize(start, drag.Grip, dx / width, dy / height, _board.RectsIn(entry.Zone, entry));
-            drag.Valid = true;
+            drag.Valid = _board.Config.IsOpen(entry.Zone);
         }
         else
         {
@@ -331,7 +343,8 @@ internal sealed class MapEditor
         {
             var bounds = card.TransformToAncestor(_surface).TransformBounds(new Rect(card.RenderSize));
             bounds.Inflate(7, 7);
-            if (bounds.Contains(point)) return zone;
+            // Un côté désactivé n'accueille rien.
+            if (bounds.Contains(point)) return _board.Config.IsOpen(zone) ? zone : null;
         }
         return null;
     }

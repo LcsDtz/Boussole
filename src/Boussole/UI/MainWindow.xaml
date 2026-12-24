@@ -23,8 +23,8 @@
                 </StackPanel>
 
                 <StackPanel Grid.Row="0" Grid.Column="2" Margin="30,10,10,10">
-                    <TextBlock Text="Raccourcis" FontWeight="SemiBold" />
-                    <ComboBox x:Name="ModifiersBox" Margin="0,4,0,8" />
+                    <Button x:Name="ShortcutsButton" Content="Modifier les raccourcis…" Padding="10,4" Margin="0,0,0,10"
+                            HorizontalAlignment="Left" />
                     <TextBlock Text="Un appui bref avance de" FontWeight="SemiBold" />
                     <ComboBox x:Name="StepBox" Margin="0,4,0,8" />
                     <TextBlock Text="Écran utilisé" FontWeight="SemiBold" />
@@ -51,6 +51,8 @@
                         • Tire un bord ou un coin pour la redimensionner.<LineBreak />
                         • Double-clic : aller la voir.<LineBreak />
                         • Clic droit : tailles toutes prêtes, retirer.<LineBreak />
+                        • Verrouiller le milieu : il reste en place, les autres écrans glissent par-dessus.<LineBreak />
+                        • Désactiver un côté : on n'y va plus, et rien ne passe par ce bord.<LineBreak />
                         • Le cadre rouge pointillé montre ce que ton écran affiche.
                     </TextBlock>
                 </StackPanel>

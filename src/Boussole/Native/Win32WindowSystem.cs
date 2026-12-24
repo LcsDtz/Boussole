@@ -132,9 +132,39 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
         return true;
     }
 
+    public bool IsUnderPointer(nint handle) =>
+        GetCursorPos(out var cursor) && GetAncestor(WindowFromPoint(cursor), GA_ROOTOWNER) == handle;
+
+    // Sortir une fenêtre de l'état agrandi ou réduit la ferait repasser par son ancienne place, parfois sur un
+    // autre écran : on lui indique d'abord celle où elle doit réapparaître.
+    private static void Unfold(nint handle, PixelRect target)
+    {
+        var placement = new WINDOWPLACEMENT { Length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+        if (!GetWindowPlacement(handle, ref placement))
+        {
+            ShowWindow(handle, SW_SHOWNOACTIVATE);
+            return;
+        }
+        placement.NormalPosition = ToWorkspace(target);
+        placement.ShowCmd = SW_SHOWNOACTIVATE;
+        placement.Flags = 0;
+        SetWindowPlacement(handle, ref placement);
+    }
+
+    // Windows compte ces positions-là à partir de la zone de travail de l'écran principal.
+    private static RECT ToWorkspace(PixelRect rect)
+    {
+        var primary = Screens().First(s => s.Primary);
+        return RECT.From(rect with
+        {
+            X = rect.X - (primary.WorkArea.X - primary.Bounds.X),
+            Y = rect.Y - (primary.WorkArea.Y - primary.Bounds.Y),
+        });
+    }
+
     private bool MoveFrame(nint handle, PixelRect bounds, bool settled, out PixelRect outer)
     {
-        if (IsIconic(handle) || IsZoomed(handle)) ShowWindow(handle, SW_SHOWNOACTIVATE);
+        if (IsIconic(handle) || IsZoomed(handle)) Unfold(handle, bounds);
 
         var (left, top, right, bottom) = InvisibleBorders(handle);
         outer = new PixelRect(bounds.X - left, bounds.Y - top, bounds.Width + left + right, bounds.Height + top + bottom);
@@ -216,10 +246,15 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
 
     public void Maximize(nint handle) => ShowWindow(handle, SW_MAXIMIZE);
 
+    public void Unminimize(nint handle)
+    {
+        if (!IsHungAppWindow(handle)) ShowWindow(handle, SW_RESTORE);
+    }
+
     public bool Park(nint handle)
     {
         if (IsHungAppWindow(handle) || IsIconic(handle)) return true;
-        if (IsZoomed(handle)) ShowWindow(handle, SW_SHOWNOACTIVATE);
+        if (IsZoomed(handle)) Unfold(handle, GetBounds(handle));
         if (!GetWindowRect(handle, out var rect)) return true;
 
         var below = Screens().Max(s => s.Bounds.Bottom) + ParkingGap;
@@ -245,10 +280,7 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
         // Réduite : on corrige seulement l'endroit où elle réapparaîtra.
         var placement = new WINDOWPLACEMENT { Length = Marshal.SizeOf<WINDOWPLACEMENT>() };
         if (!GetWindowPlacement(handle, ref placement)) return;
-        var primary = Screens().First(s => s.Primary);
-        var offsetX = primary.WorkArea.X - primary.Bounds.X;
-        var offsetY = primary.WorkArea.Y - primary.Bounds.Y;
-        placement.NormalPosition = RECT.From(bounds with { X = bounds.X - offsetX, Y = bounds.Y - offsetY });
+        placement.NormalPosition = ToWorkspace(bounds);
         placement.ShowCmd = SW_SHOWMINNOACTIVE;
         placement.Flags = maximized ? 0x2 /* se rouvre agrandie */ : 0;
         SetWindowPlacement(handle, ref placement);

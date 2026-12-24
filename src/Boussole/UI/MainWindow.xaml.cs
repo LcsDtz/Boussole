@@ -93,6 +93,7 @@ public partial class MainWindow : Window
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         _refreshTimer.Start();
         _edgeTimer.IsEnabled = _config.EdgeNavigation;
+        Editor.SetNeighbours(Neighbours());
         Editor.Rebuild();
         ShowMap();
     }
@@ -102,8 +103,17 @@ public partial class MainWindow : Window
         Board.Reapply();
         FillScreens();
         Editor.SetAspect(ScreenAspect());
+        Editor.SetNeighbours(Neighbours());
         Editor.Rebuild();
     });
+
+    // Les côtés de l'écran du plan derrière lesquels se trouve un autre écran.
+    private IReadOnlyCollection<Zone> Neighbours()
+    {
+        var plan = _windows.Screen;
+        return ZoneMap.Neighbours(plan.Bounds,
+            Win32WindowSystem.Screens().Where(s => s.Name != plan.Name).Select(s => s.Bounds));
+    }
 
     private void OnActivated(nint window)
     {
@@ -114,26 +124,48 @@ public partial class MainWindow : Window
 
     // ----- Défilement -----
 
-    private void OnHotkey(HotkeyAction action)
+    private void OnHotkey(ShortcutAction action)
     {
         switch (action)
         {
-            case HotkeyAction.Up: Scroll(Direction.Up, action); break;
-            case HotkeyAction.Down: Scroll(Direction.Down, action); break;
-            case HotkeyAction.Left: Scroll(Direction.Left, action); break;
-            case HotkeyAction.Right: Scroll(Direction.Right, action); break;
-            case HotkeyAction.Home: GoTo(Zone.Center); break;
-            case HotkeyAction.Map: ToggleMap(); break;
+            case ShortcutAction.Up: Scroll(Direction.Up, action); break;
+            case ShortcutAction.Down: Scroll(Direction.Down, action); break;
+            case ShortcutAction.Left: Scroll(Direction.Left, action); break;
+            case ShortcutAction.Right: Scroll(Direction.Right, action); break;
+            case ShortcutAction.JumpUp: Jump(Direction.Up); break;
+            case ShortcutAction.JumpDown: Jump(Direction.Down); break;
+            case ShortcutAction.JumpLeft: Jump(Direction.Left); break;
+            case ShortcutAction.JumpRight: Jump(Direction.Right); break;
+            case ShortcutAction.Home: GoTo(Zone.Center); break;
+            case ShortcutAction.Map: ToggleMap(); break;
+            case ShortcutAction.Lock: ToggleLock(); break;
         }
     }
 
-    private void Scroll(Direction direction, HotkeyAction action)
+    private void Scroll(Direction direction, ShortcutAction action)
     {
         HideMap();
-        _heldKey = HotkeyManager.KeyOf(action);
+        _heldKey = _config.ShortcutFor(action).Key;
         Board.Press(direction);
         StartMotion();
     }
+
+    private void Jump(Direction direction)
+    {
+        HideMap();
+        _heldKey = 0;
+        Board.Jump(direction);
+        StartMotion();
+    }
+
+    private void ToggleLock()
+    {
+        Board.SetLock(!_config.LockCenter);
+        // Rien ne bouge forcément à l'écran : on dit ce qui vient de changer.
+        if (WindowState == WindowState.Minimized) Flash();
+    }
+
+    private void Flash() => _hud.Flash(Board.Camera, _config, _windows.WorkArea);
 
     private void GoTo(Zone zone, nint focus = 0)
     {
@@ -165,7 +197,7 @@ public partial class MainWindow : Window
         _lastStep = now;
 
         var moving = Board.Advance(seconds);
-        _hud.Flash(Board.Camera, _windows.WorkArea);
+        Flash();
         if (!moving) _motionTimer.Stop();
     }
 
@@ -237,19 +269,13 @@ public partial class MainWindow : Window
             if (Board.HandleOf(entry) != 0) HideMap();
             Board.Close(entry);
         };
+        Editor.LockRequested += () => Change(() => Board.SetLock(!_config.LockCenter));
+        Editor.SideRequested += side => Change(() => Board.SetSide(side, !_config.IsOpen(side)));
     }
 
     private void BuildSettings()
     {
-        foreach (var value in Enum.GetValues<HotkeyModifiers>())
-            ModifiersBox.Items.Add($"{HotkeyManager.Label(value)} + flèches");
-        ModifiersBox.SelectedIndex = (int)_config.Modifiers;
-        ModifiersBox.SelectionChanged += (_, _) =>
-        {
-            _config.Modifiers = (HotkeyModifiers)ModifiersBox.SelectedIndex;
-            ApplyShortcuts();
-            Save();
-        };
+        ShortcutsButton.Click += (_, _) => EditShortcuts();
 
         double[] steps = [0.25, 0.5, 1];
         string[] labels = ["un quart d'écran", "un demi-écran", "un écran entier"];
@@ -268,6 +294,7 @@ public partial class MainWindow : Window
             _config.ScreenName = name;
             Board.Reapply();
             Editor.SetAspect(ScreenAspect());
+            Editor.SetNeighbours(Neighbours());
             Editor.Rebuild();
             Save();
             ShowMap();
@@ -311,17 +338,30 @@ public partial class MainWindow : Window
 
     private void ApplyShortcuts()
     {
-        var prefix = HotkeyManager.Label(_config.Modifiers);
+        Func<ShortcutAction, Shortcut> of = _config.ShortcutFor;
         HelpText.Text =
-            $"{prefix} + flèches : un appui bref avance d'un cran, maintenir fait défiler.\n" +
-            $"{prefix} + Origine : revenir au centre.\n" +
-            $"{prefix} + Fin : afficher ou cacher cette carte.\n\n" +
+            $"{ShortcutText.Directions(of, ShortcutAction.Up)} : un appui bref avance d'un cran, maintenir fait défiler.\n" +
+            $"{ShortcutText.Directions(of, ShortcutAction.JumpUp)} : un écran entier d'un coup.\n" +
+            $"{ShortcutText.Of(of(ShortcutAction.Home))} : revenir au milieu.\n" +
+            $"{ShortcutText.Of(of(ShortcutAction.Lock))} : verrouiller ou libérer le milieu.\n" +
+            $"{ShortcutText.Of(of(ShortcutAction.Map))} : afficher ou cacher cette carte.\n\n" +
             "Déplacer une fenêtre à la souris met la carte à jour. Fermer Boussole remet tout à l'écran.";
 
-        var taken = _hotkeys?.Register(_config.Modifiers) ?? [];
+        var taken = _hotkeys?.Register(of) ?? [];
         WarningText.Text = taken.Count == 0
             ? ""
-            : $"Déjà pris par un autre programme : {string.Join(", ", taken)}. Choisis une autre combinaison.";
+            : "Déjà pris par un autre programme : " +
+              string.Join(", ", taken.Select(a => $"{ShortcutText.Of(of(a))} ({ShortcutText.Action(a)})")) +
+              ". Change le raccourci.";
+    }
+
+    private void EditShortcuts()
+    {
+        // Relâchés le temps du choix : sinon la combinaison tapée lancerait son action au lieu d'arriver ici.
+        _hotkeys?.Unregister();
+        new ShortcutsWindow(_config) { Owner = this }.ShowDialog();
+        ApplyShortcuts();
+        Save();
     }
 
     private void AddWindow(Zone zone)

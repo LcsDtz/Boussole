@@ -20,6 +20,9 @@ public interface IWindowSystem
     /// <summary>Vrai si le centre du rectangle tombe sur un autre écran que celui du plan.</summary>
     bool IsOnOtherScreen(PixelRect rect);
 
+    /// <summary>Vrai si le pointeur de la souris est sur un bout visible de cette fenêtre.</summary>
+    bool IsUnderPointer(nint handle);
+
     nint Foreground { get; }
     nint RootOwner(nint handle);
     bool Exists(nint handle);
@@ -34,8 +37,9 @@ public interface IWindowSystem
     PixelRect GetOuterBounds(nint handle);
 
     /// <summary>
-    /// Met le cadre visible de la fenêtre à cet endroit, même en partie hors de l'écran ; ce qui déborderait sur
-    /// un autre écran est masqué. « settled » : position d'arrêt, à attendre ; sinon image d'un glissement.
+    /// Met le cadre visible de la fenêtre à cet endroit, même en partie hors de l'écran. Ce qui déborderait sur un
+    /// autre écran est masqué, quand l'application le respecte : toutes ne le font pas.
+    /// « settled » : position d'arrêt, à attendre ; sinon image d'un glissement.
     /// Faux si Windows refuse (fenêtre administrateur).
     /// </summary>
     bool Place(nint handle, PixelRect bounds, bool settled);
@@ -47,6 +51,9 @@ public interface IWindowSystem
     void Unclip(nint handle);
 
     void Maximize(nint handle);
+
+    /// <summary>Rouvre une fenêtre réduite, là où elle était.</summary>
+    void Unminimize(nint handle);
 
     /// <summary>Range la fenêtre hors de tous les écrans.</summary>
     bool Park(nint handle);

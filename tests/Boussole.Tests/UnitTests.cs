@@ -36,6 +36,18 @@ internal static class UnitTests
         for (var t = 0.0; t < seconds - 1e-9; t += 0.01) camera.Advance(0.01);
     }
 
+    // Une fenêtre au milieu et une sur un autre écran, au même endroit de leur écran.
+    private static (WindowEntry, WindowEntry, FakeWindows.Window, FakeWindows.Window) Pair(FakeWindows w, Board board, Zone zone)
+    {
+        var obs = w.Open("OBS", "obs64");
+        var google = w.Open("Google", "chrome");
+        var first = board.Add(w.Info(obs), Zone.Center);
+        var second = board.Add(w.Info(google), zone);
+        board.Move(first, Zone.Center, new RelativeRect(0, 0, 0.6, 1));
+        board.Move(second, zone, new RelativeRect(0, 0, 0.6, 1));
+        return (first, second, obs, google);
+    }
+
     private static void Near(double expected, double actual, string what) =>
         Check.True(Math.Abs(expected - actual) < 0.02, $"{what} : attendu {expected}, obtenu {actual}");
 
@@ -310,6 +322,17 @@ internal static class UnitTests
             Check.Equal(Zone.Center, board.Current, "vue");
         });
 
+        Check.Run("une fenêtre ajoutée alors qu'elle était réduite retrouve aussi sa place", () =>
+        {
+            var (w, board, _) = NewBoard();
+            var origin = new PixelRect(50, 60, 700, 500);
+            var obs = w.Open("OBS", "obs64", origin);
+            obs.Minimized = true;
+            board.Add(w.Info(obs), Zone.Center);
+            board.Clear();
+            Check.Equal(origin, obs.Bounds, "origine");
+        });
+
         Check.Run("en quittant, chaque fenêtre retrouve sa place", () =>
         {
             var (w, board, _) = NewBoard();
@@ -453,6 +476,234 @@ internal static class UnitTests
             var entry = board.Add(w.Info(obs), Zone.Center);
             Check.True(board.IsBlocked(entry), "bloquée");
         });
+
+        // ----- Verrou, côtés désactivés, sauts -----
+
+        Check.Run("milieu verrouillé : la droite glisse par-dessus sans qu'il bouge, puis repart", () =>
+        {
+            var (w, board, _) = NewBoard();
+            var (center, right, obs, google) = Pair(w, board, Zone.Right);
+            board.SetLock(true);
+            var home = obs.Bounds;
+
+            board.Press(Direction.Right);
+            var moved = false;
+            var seen = new HashSet<int>();
+            for (var i = 0; i < 12; i++)
+            {
+                board.Advance(0.016);
+                moved |= obs.Bounds != home;
+                seen.Add(google.Bounds.X);
+                Check.True(w.Above(google, obs), "la droite passe dessous");
+            }
+            board.Release();
+            Finish(board);
+            Check.True(!moved && obs.Bounds == home, $"le milieu a bougé : {obs.Bounds}");
+            Check.True(seen.Count > 5, "la droite n'est pas entrée progressivement");
+            Check.Equal(new PixelRect(1000, 0, 1200, 1000), google.Bounds, "à moitié");
+            Check.True(w.Above(google, obs), "à l'arrêt, le milieu est repassé devant");
+            Check.Equal(google.Handle, w.Foreground, "le clavier va à ce qui est devant");
+
+            Tap(board, Direction.Right);
+            Check.Equal(new PixelRect(0, 0, 1200, 1000), google.Bounds, "en place");
+            Check.Equal(home, obs.Bounds, "le milieu, dessous");
+            Check.True(w.Above(google, obs), "ordre");
+            Check.Equal(google.Handle, w.Foreground, "le clavier va à ce qu'on voit");
+
+            Tap(board, Direction.Left);
+            Tap(board, Direction.Left);
+            Check.True(!w.IsShowing(google.Handle), "la droite repartie");
+            Check.Equal(home, obs.Bounds, "milieu");
+            Check.Equal(obs.Handle, w.Foreground, "clavier revenu");
+        });
+
+        Check.Run("verrou posé ou levé depuis un autre écran : le milieu apparaît dessous, puis repart", () =>
+        {
+            var (w, board, _) = NewBoard();
+            var (_, _, obs, google) = Pair(w, board, Zone.Right);
+            Tap(board, Direction.Right);
+            Tap(board, Direction.Right);
+            Check.True(!w.IsShowing(obs.Handle), "milieu parti");
+            board.SetLock(true);
+            Check.True(w.IsOnScreen(obs.Bounds), "milieu revenu");
+            Check.True(w.Above(google, obs), "dessous");
+            board.SetLock(false);
+            Check.True(!w.IsShowing(obs.Handle), "reparti");
+        });
+
+        Check.Run("milieu verrouillé et recouvert : cliqué il reste dessous, appelé d'ailleurs on y revient", () =>
+        {
+            var (w, board, clock) = NewBoard();
+            var (_, _, obs, google) = Pair(w, board, Zone.Right);
+            board.SetLock(true);
+            Tap(board, Direction.Right);
+            clock.Now += 1000;
+
+            w.Raise(obs.Handle); // ce que fait un clic sur son bout visible
+            w.Pointer = obs.Handle;
+            board.HandleActivated(obs.Handle);
+            Check.True(!board.Camera.Moving, "la vue a bougé");
+            Check.True(w.Above(google, obs), "la droite doit rester devant");
+
+            w.Pointer = 0; // barre des tâches
+            board.HandleActivated(google.Handle);
+            board.HandleActivated(obs.Handle);
+            Finish(board);
+            Check.Equal(0.0, board.Camera.X, "retour au milieu");
+        });
+
+        Check.Run("côté gauche désactivé : on n'y va pas, et le milieu ne part jamais à gauche", () =>
+        {
+            var (w, board, _) = NewBoard();
+            w.OtherScreen = new PixelRect(-2000, 0, 2000, 1040);
+            var (_, _, obs, google) = Pair(w, board, Zone.Right);
+            board.SetSide(Zone.Left, false);
+
+            Tap(board, Direction.Left);
+            board.Jump(Direction.Left);
+            Finish(board);
+            board.GlideTo(Zone.Left);
+            Finish(board);
+            board.Press(Direction.Left);
+            for (var i = 0; i < 40; i++) board.Advance(0.016);
+            board.Release();
+            Finish(board);
+            Check.Equal(0.0, board.Camera.X, "parti à gauche");
+
+            board.Press(Direction.Right);
+            var overflow = false;
+            for (var i = 0; i < 100; i++)
+            {
+                board.Advance(0.016);
+                overflow |= new[] { obs, google }.Any(window => window.Bounds.X < 0);
+            }
+            board.Release();
+            Finish(board);
+            Check.True(!overflow, "débordement à gauche");
+            Check.Equal(1.0, board.Camera.X, "à droite");
+            Check.Equal(0, obs.Bounds.X, "milieu retenu");
+            Check.True(w.Above(google, obs), "la droite par-dessus");
+
+            Tap(board, Direction.Left);
+            Tap(board, Direction.Left);
+            Tap(board, Direction.Left);
+            Check.Equal(0.0, board.Camera.X, "retour, sans aller plus loin");
+
+            // En hauteur, rien ne change : le milieu glisse comme avant.
+            Tap(board, Direction.Down);
+            Check.Equal(-500, obs.Bounds.Y, "le milieu monte");
+        });
+
+        Check.Run("désactiver un côté rend ses fenêtres ; le réactiver les reprend", () =>
+        {
+            var (w, board, _) = NewBoard();
+            var origin = new PixelRect(900, 200, 640, 480);
+            var discord = w.Open("Discord", "Discord", origin);
+            var entry = board.Add(w.Info(discord), Zone.Right);
+            board.JumpTo(Zone.Right);
+
+            board.SetSide(Zone.Right, false);
+            Check.Equal(origin, discord.Bounds, "rendue");
+            Check.Equal(0.0, board.Camera.X, "la vue a quitté le côté");
+            Check.Equal(1, board.Config.Windows.Count, "la case est gardée");
+
+            var moved = new PixelRect(300, 300, 640, 480);
+            discord.Bounds = moved;
+            Tap(board, Direction.Right);
+            board.Move(entry, Zone.Right, new RelativeRect(0, 0, 1, 1));
+            board.HandleActivated(discord.Handle);
+            board.Refresh();
+            board.Capture();
+            Check.Equal(moved, discord.Bounds, "on n'y touche plus");
+
+            board.SetSide(Zone.Right, true);
+            Check.True(!w.IsShowing(discord.Handle), "rangée de nouveau sur son écran");
+            board.RestoreAll();
+            Check.Equal(moved, discord.Bounds, "sa nouvelle place d'origine");
+        });
+
+        Check.Run("sortir une fenêtre d'un côté désactivé la reprend en charge", () =>
+        {
+            var (w, board, _) = NewBoard();
+            var discord = w.Open("Discord", "Discord", new PixelRect(900, 200, 640, 480));
+            var entry = board.Add(w.Info(discord), Zone.Right);
+            board.SetSide(Zone.Right, false);
+            board.Move(entry, Zone.Center, new RelativeRect(0, 0, 0.5, 1));
+            Check.Equal(new PixelRect(0, 0, 1000, 1000), discord.Bounds, "au milieu");
+        });
+
+        Check.Run("un saut avance d'un écran entier en une fois", () =>
+        {
+            var (w, board, _) = NewBoard();
+            void Jump(Direction direction, double expected)
+            {
+                board.Jump(direction);
+                Finish(board);
+                Check.Equal(expected, board.Camera.X, $"après {direction}");
+            }
+
+            Jump(Direction.Right, 1);
+            Jump(Direction.Right, 1);
+            Jump(Direction.Left, 0);
+            Tap(board, Direction.Left);
+            Jump(Direction.Left, -1);
+            Tap(board, Direction.Right);
+            Jump(Direction.Right, 0);
+            board.Jump(Direction.Up);
+            Finish(board);
+            board.Jump(Direction.Right); // de haut à droite, en passant par le milieu
+            Finish(board);
+            Check.Equal((1.0, 0.0), (board.Camera.X, board.Camera.Y), "position");
+        });
+
+        Check.Run("une fenêtre agrandie au milieu verrouillé reste agrandie", () =>
+        {
+            var (w, board, _) = NewBoard();
+            var obs = w.Open("OBS", "obs64");
+            var entry = board.Add(w.Info(obs), Zone.Center);
+            board.SetLock(true);
+            w.Maximize(obs.Handle);
+            board.Capture();
+            var flickered = false;
+            board.Press(Direction.Right);
+            board.Release();
+            for (var i = 0; i < 100 && board.Advance(0.016); i++) flickered |= !obs.Maximized;
+            Check.True(!flickered && obs.Maximized && entry.Maximized, "replacée");
+        });
+
+        Check.Run("les écrans voisins sont repérés", () =>
+        {
+            var plan = new PixelRect(0, 0, 2560, 1440);
+            var left = ZoneMap.Neighbours(plan, [new PixelRect(-1920, 207, 1920, 1080)]);
+            Check.Equal("Left", string.Join(",", left), "à gauche");
+            var above = ZoneMap.Neighbours(plan, [new PixelRect(320, -1080, 1920, 1080)]);
+            Check.Equal("Up", string.Join(",", above), "au-dessus");
+            Check.Equal(0, ZoneMap.Neighbours(plan, []).Count, "seul");
+        });
+
+        Check.Run("les raccourcis d'origine suivent l'ancien réglage, et un choix le remplace", () => WithTempFile(path =>
+        {
+            var config = new AppConfig();
+            Check.Equal(new Shortcut(KeyModifiers.Ctrl | KeyModifiers.Alt, 0x27), config.ShortcutFor(ShortcutAction.Right), "défiler");
+            Check.Equal(new Shortcut(KeyModifiers.Ctrl | KeyModifiers.Alt | KeyModifiers.Shift, 0x27),
+                config.ShortcutFor(ShortcutAction.JumpRight), "saut");
+
+            foreach (var chosen in Enum.GetValues<HotkeyModifiers>())
+            {
+                var all = Enum.GetValues<ShortcutAction>().Select(a => Shortcut.Default(a, chosen)).ToList();
+                Check.Equal(all.Count, all.Distinct().Count(), $"doublon avec {chosen}");
+            }
+
+            config.Shortcuts[ShortcutAction.Lock] = new Shortcut(KeyModifiers.Win | KeyModifiers.Alt, 0x4B);
+            config.Shortcuts[ShortcutAction.Map] = default;
+            config.DisabledSides.Add(Zone.Left);
+            config.LockCenter = true;
+            ConfigStore.Save(path, config);
+            var read = ConfigStore.Load(path);
+            Check.Equal(config.ShortcutFor(ShortcutAction.Lock), read.ShortcutFor(ShortcutAction.Lock), "verrou");
+            Check.True(read.ShortcutFor(ShortcutAction.Map).IsNone, "retiré");
+            Check.True(!read.IsOpen(Zone.Left) && read.IsOpen(Zone.Right) && read.LockCenter, "réglages");
+        }));
 
         // ----- Reconnaissance, souris, réglages, son -----
 

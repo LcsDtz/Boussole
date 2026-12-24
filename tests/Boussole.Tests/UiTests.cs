@@ -1,9 +1,10 @@
-using System.IO;
+﻿using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -46,7 +47,7 @@ internal static class UiTests
             double MiniHeight() => Find<Canvas>(window, c => c.Children.OfType<WindowTile>().Any())!.Height;
             WindowTile Tile(WindowEntry entry) => map.Tiles[entry.Id];
             Button HeaderButton(string name) => Find<Button>(window, x => AutomationProperties.GetName(x) == name)!;
-            void Hotkey(HotkeyAction action)
+            void Hotkey(ShortcutAction action)
             {
                 PostMessage(handle, 0x0312, (nint)(int)action, 0);
                 Pump(1200);
@@ -116,30 +117,30 @@ internal static class UiTests
                 board.Move(first, Zone.Right, new RelativeRect(0, 0, 0.5, 1));
                 board.Move(second, Zone.Center, new RelativeRect(0.5, 0, 0.5, 1));
                 Pump(300);
-                Hotkey(HotkeyAction.Left);
+                Hotkey(ShortcutAction.Left);
                 Check.True(Math.Abs(board.Camera.X - 0.5) < 0.01, $"position {board.Camera.X}");
                 Check.True(system.IsShowing(a.Handle) && system.IsShowing(b.Handle), "les deux écrans à moitié");
-                Hotkey(HotkeyAction.Home);
+                Hotkey(ShortcutAction.Home);
                 Check.Equal(0.0, board.Camera.X, "centre");
                 Hidden(system, a, "A");
-                Hotkey(HotkeyAction.Right);
-                Hotkey(HotkeyAction.Map);
+                Hotkey(ShortcutAction.Right);
+                Hotkey(ShortcutAction.Map);
                 Check.True(window.WindowState == WindowState.Normal, "carte fermée");
                 if (capture is not null) Save(window, capture);
             });
 
             Check.Run("maintenir Ctrl+Alt+flèche fait défiler jusqu'au relâchement", () =>
             {
-                Hotkey(HotkeyAction.Home);
+                Hotkey(ShortcutAction.Home);
                 // Si un autre programme tient le raccourci, on ne simule pas de frappe : elle lui reviendrait.
                 var warning = ((TextBlock)window.FindName("WarningText")).Text;
                 Check.True(warning.Length == 0, warning);
                 var seen = new List<double>();
                 try
                 {
-                    Key(0x11, down: true);
-                    Key(0x12, down: true);
-                    Key(0x27, down: true);
+                    Stroke(0x11, down: true);
+                    Stroke(0x12, down: true);
+                    Stroke(0x27, down: true);
                     for (var i = 0; i < 7; i++)
                     {
                         Pump(100);
@@ -148,9 +149,9 @@ internal static class UiTests
                 }
                 finally
                 {
-                    Key(0x27, down: false);
-                    Key(0x12, down: false);
-                    Key(0x11, down: false);
+                    Stroke(0x27, down: false);
+                    Stroke(0x12, down: false);
+                    Stroke(0x11, down: false);
                 }
                 Pump(800);
                 var stopped = board.Camera.X;
@@ -159,7 +160,100 @@ internal static class UiTests
                 Check.True(stopped >= seen[^1] - 0.001 && stopped is > 0.4 and <= 1, $"arrêt à {stopped:0.00} après {trace}");
                 Pump(500);
                 Check.Equal(stopped, board.Camera.X, "immobile ensuite");
-                Hotkey(HotkeyAction.Map);
+
+                // Avec Maj en plus : un écran entier, même après un appui très court.
+                Hotkey(ShortcutAction.Home);
+                try
+                {
+                    Stroke(0x11, down: true);
+                    Stroke(0x12, down: true);
+                    Stroke(0x10, down: true);
+                    Stroke(0x27, down: true);
+                }
+                finally
+                {
+                    Stroke(0x27, down: false);
+                    Stroke(0x10, down: false);
+                    Stroke(0x12, down: false);
+                    Stroke(0x11, down: false);
+                }
+                Pump(1200);
+                Check.Equal(1.0, board.Camera.X, "saut");
+                Hotkey(ShortcutAction.Map);
+            });
+
+            Check.Run("le bouton du milieu le verrouille : un saut fait alors glisser par-dessus", () =>
+            {
+                Button Lock() => HeaderButton("Verrouiller le milieu");
+                Hotkey(ShortcutAction.Home);
+                board.Move(first, Zone.Right, new RelativeRect(0, 0, 0.8, 1));
+                board.Move(second, Zone.Center, new RelativeRect(0.25, 0, 0.5, 1));
+                Pump(300);
+                Lock().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Pump(500);
+                Check.True(board.Config.LockCenter, "pas verrouillé");
+                Check.Equal("🔒 Verrouillé", (string)Lock().Content, "bouton");
+                var home = system.GetBounds(b.Handle);
+                Hotkey(ShortcutAction.JumpRight);
+                Check.Equal(1.0, board.Camera.X, "à droite");
+                Near(home, system.GetBounds(b.Handle), "le milieu n'a pas bougé");
+                Near(first.Rect.ToPixels(area), system.GetBounds(a.Handle), "la droite est là");
+                Hotkey(ShortcutAction.Lock);
+                Check.True(!board.Config.LockCenter, "le raccourci ne l'a pas libéré");
+                Check.True(!system.IsShowing(b.Handle), "le milieu aurait dû partir");
+                Hotkey(ShortcutAction.JumpLeft);
+                Near(home, system.GetBounds(b.Handle), "retour");
+                Hotkey(ShortcutAction.Map);
+            });
+
+            Check.Run("désactiver un côté le grise et empêche d'y aller", () =>
+            {
+                Button Side() => HeaderButton("Activer ou désactiver Droite");
+                Side().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Pump(500);
+                Check.True(!board.Config.IsOpen(Zone.Right), "toujours actif");
+                Check.Equal("Réactiver", (string)Side().Content, "bouton");
+                Check.Equal(Visibility.Collapsed, HeaderButton("Ajouter à Droite").Visibility, "ajout");
+                Near(originals[a.Handle], system.GetBounds(a.Handle), "fenêtre de droite rendue");
+                Check.Equal(2, map.Tiles.Count, "les cases sont gardées");
+                Hotkey(ShortcutAction.Right);
+                Check.Equal(0.0, board.Camera.X, "parti à droite");
+                if (capture is not null) Save(window, Path.ChangeExtension(capture, ".desactive.png"));
+                Hotkey(ShortcutAction.Map);
+                Side().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Pump(500);
+                Check.True(board.Config.IsOpen(Zone.Right) && !system.IsShowing(a.Handle), "pas repris");
+            });
+
+            Check.Run("on change un raccourci en tapant la nouvelle combinaison", () =>
+            {
+                var config = board.Config;
+                var dialog = new ShortcutsWindow(config) { Owner = window };
+                dialog.Show();
+                try
+                {
+                    Pump(400);
+                    var chosen = new Shortcut(KeyModifiers.Ctrl | KeyModifiers.Alt, 'J');
+                    dialog.Wait(ShortcutAction.JumpRight);
+                    dialog.Take(Key.LeftCtrl, ModifierKeys.Control);
+                    dialog.Take(Key.J, ModifierKeys.Control | ModifierKeys.Alt);
+                    Check.Equal(chosen, config.ShortcutFor(ShortcutAction.JumpRight), "nouveau");
+
+                    dialog.Wait(ShortcutAction.Home);
+                    dialog.Take(Key.K, ModifierKeys.None);
+                    Check.True(dialog.Message.Contains("Ctrl, Alt ou Win"), dialog.Message);
+                    dialog.Take(Key.J, ModifierKeys.Control | ModifierKeys.Alt);
+                    Check.Equal(chosen, config.ShortcutFor(ShortcutAction.Home), "repris");
+                    Check.True(config.ShortcutFor(ShortcutAction.JumpRight).IsNone, "en double");
+                    Check.True(dialog.Message.Contains("n'a plus de raccourci"), dialog.Message);
+
+                    if (capture is not null) Picture((FrameworkElement)dialog.Content, Brushes.White, Path.ChangeExtension(capture, ".raccourcis.png"));
+                    config.Shortcuts.Clear();
+                }
+                finally
+                {
+                    dialog.Close();
+                }
             });
 
             Check.Run("le bouton son ouvre un volet qui règle le volume de l'application", () =>
@@ -276,14 +370,16 @@ internal static class UiTests
         return null;
     }
 
-    private static void Save(MainWindow window, string file)
+    private static void Save(MainWindow window, string file) =>
+        Picture((FrameworkElement)window.FindName("Surface"), window.Background, file);
+
+    private static void Picture(FrameworkElement surface, Brush background, string file)
     {
-        var surface = (FrameworkElement)window.FindName("Surface");
         var bounds = new Rect(0, 0, surface.ActualWidth, surface.ActualHeight);
         var picture = new DrawingVisual();
         using (var drawing = picture.RenderOpen())
         {
-            drawing.DrawRectangle(window.Background, null, bounds);
+            drawing.DrawRectangle(background, null, bounds);
             drawing.DrawRectangle(new VisualBrush(surface) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, bounds);
         }
         var bitmap = new RenderTargetBitmap((int)bounds.Width, (int)bounds.Height, 96, 96, PixelFormats.Pbgra32);
@@ -295,7 +391,7 @@ internal static class UiTests
     }
 
     // La flèche est une touche « étendue » (1) ; 2 = relâchement.
-    private static void Key(byte key, bool down) => keybd_event(key, 0, (down ? 0u : 2u) | (key == 0x27 ? 1u : 0u), 0);
+    private static void Stroke(byte key, bool down) => keybd_event(key, 0, (down ? 0u : 2u) | (key == 0x27 ? 1u : 0u), 0);
 
     [DllImport("user32.dll")] private static extern bool PostMessage(nint window, int message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, nint extra);

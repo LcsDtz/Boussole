@@ -39,12 +39,17 @@ dotnet publish src\Boussole -c Release -r win-x64 --self-contained false -p:Publ
 2. Clique sur **+ Ajouter** sur un écran et choisis une fenêtre. Elle garde à peu près sa taille.
 3. Arrange les mini-fenêtres sur la carte.
 
-| Raccourci | Effet |
+| Raccourci d'origine | Effet |
 |---|---|
 | Ctrl+Alt + flèches, appui bref | avancer d'un cran (un demi-écran par défaut) |
 | Ctrl+Alt + flèches, maintenues | faire défiler, et s'arrêter où l'on relâche |
-| Ctrl+Alt + Origine | revenir au centre |
+| Ctrl+Alt+Maj + flèches | avancer d'un écran entier d'un coup (du milieu à la droite, par exemple) |
+| Ctrl+Alt + Origine | revenir au milieu |
+| Ctrl+Alt + L | verrouiller ou libérer le milieu |
 | Ctrl+Alt + Fin | afficher ou cacher la carte |
+
+Chacun se change avec **Modifier les raccourcis…** : clique sur la combinaison, puis tape la nouvelle. Il faut
+Ctrl, Alt ou Win avec la touche, sauf pour F1 à F24. Une combinaison déjà prise par un autre programme est refusée.
 
 Sur la carte, chaque application est une mini-fenêtre :
 
@@ -60,10 +65,21 @@ Sur la carte, chaque application est une mini-fenêtre :
 Le cadre rouge pointillé montre ce que ton écran affiche. **Clear** rend à chaque fenêtre la place qu'elle avait
 avant et vide les cinq écrans, sans rien fermer. Fermer Boussole rend aussi les places, mais garde le plan.
 
-La combinaison de touches, la longueur d'un cran, l'écran utilisé et le défilement en poussant la souris contre
-un bord se règlent en haut à droite.
+Les raccourcis, la longueur d'un cran, l'écran utilisé et le défilement en poussant la souris contre un bord se
+règlent en haut à droite.
 
 Cliquer sur une application rangée dans la barre des tâches, ou la choisir avec Alt+Tab, fait glisser jusqu'à elle.
+
+### Verrouiller le milieu
+
+Verrouillé (bouton **Verrouiller** de l'écran du centre, ou Ctrl+Alt+L), le milieu reste en place. Aller à droite
+fait glisser l'écran de droite **par-dessus** ; revenir à gauche le fait repartir. De même pour les autres côtés.
+
+### Désactiver un côté
+
+Chaque côté a son bouton **Désactiver**. Ses fenêtres retrouvent alors leur place d'origine (elles restent sur le
+plan et reviennent quand on le réactive), on ne peut plus y aller, et rien ne passe par ce bord : quand tu vas à
+l'opposé, le milieu reste en place et l'autre écran glisse par-dessus.
 
 ## Limites
 
@@ -77,9 +93,10 @@ Cliquer sur une application rangée dans la barre des tâches, ou la choisir ave
   la zone de notification.
 - **Taille** : certaines applications refusent de devenir plus petites qu'un minimum et débordent de leur case.
 - **Fluidité** : ce sont de vraies fenêtres qu'on déplace ; une application lourde peut suivre avec un léger retard.
-- **Deux écrans** : le plan n'occupe qu'un écran. Ce qui sort du côté de l'autre écran est masqué au bord ; pendant
-  qu'elle est à cheval, une fenêtre à bordure Windows classique peut changer un peu d'aspect. Une fenêtre du plan
-  emmenée à la main sur l'autre écran y reste jusqu'au prochain défilement.
+- **Deux écrans** : le plan n'occupe qu'un écran. Boussole tente de masquer ce qui déborde sur un autre, mais
+  certaines applications l'ignorent (Paint, VS Code et le Terminal à l'essai) et s'y voient quand même. Pour que
+  rien n'y passe, **désactive le côté** où se trouve cet écran : la carte le signale par « ⚠ écran voisin ».
+  Une fenêtre du plan emmenée à la main sur l'autre écran y reste jusqu'au prochain défilement.
 
 ## En cas de problème
 
@@ -105,8 +122,8 @@ tests/Boussole.Tests  essais, sans aucun paquet externe
 dotnet run --project tests\Boussole.Tests
 ```
 
-Avec `--windows`, les essais ouvrent en plus de vraies fenêtres pendant environ une minute et simulent un court
-appui sur Ctrl+Alt+→. Ferme Boussole avant et ne touche pas au clavier pendant ce temps :
+Avec `--windows`, les essais ouvrent en plus de vraies fenêtres pendant environ une minute et simulent de courts
+appuis sur Ctrl+Alt+→ et Ctrl+Alt+Maj+→. Ferme Boussole avant et ne touche pas au clavier pendant ce temps :
 
 ```powershell
 dotnet run --project tests\Boussole.Tests -- --windows

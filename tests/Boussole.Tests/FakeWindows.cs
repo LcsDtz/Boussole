@@ -26,12 +26,23 @@ internal sealed class FakeWindows : IWindowSystem
     /// <summary>Un second écran, quand un essai en a besoin.</summary>
     public PixelRect? OtherScreen { get; set; }
 
+    /// <summary>La fenêtre sous la souris.</summary>
+    public nint Pointer { get; set; }
+
+    // La pile des fenêtres : la dernière est devant.
+    private readonly List<nint> _stack = [];
+
+    public bool Above(Window front, Window back) => _stack.IndexOf(front.Handle) > _stack.IndexOf(back.Handle);
+
     public Window Open(string title, string process, PixelRect? at = null)
     {
         var window = new Window { Handle = _next++, Title = title, Process = process, Bounds = at ?? new PixelRect(100, 100, 800, 600) };
         All[window.Handle] = window;
+        _stack.Add(window.Handle);
         return window;
     }
+
+    public bool IsUnderPointer(nint handle) => Pointer == handle;
 
     public WindowInfo Info(Window w) => new(w.Handle, w.Title, w.Process, "Classe", (int)w.Handle);
 
@@ -59,6 +70,8 @@ internal sealed class FakeWindows : IWindowSystem
         return true;
     }
 
+    public void Unminimize(nint handle) => All[handle].Minimized = false;
+
     public void Maximize(nint handle)
     {
         All[handle].Maximized = true;
@@ -71,6 +84,8 @@ internal sealed class FakeWindows : IWindowSystem
         if (w.Refuses) return false;
         w.Maximized = false;
         w.Bounds = w.Bounds with { Y = 1240 };
+        _stack.Remove(handle);
+        _stack.Insert(0, handle);
         return true;
     }
 
@@ -83,7 +98,12 @@ internal sealed class FakeWindows : IWindowSystem
 
     public void UpdateClip(nint handle) { }
     public void Recover(nint handle) { }
-    public void Raise(nint handle) { }
+    public void Raise(nint handle)
+    {
+        _stack.Remove(handle);
+        _stack.Add(handle);
+    }
+
     public void Focus(nint handle) => Foreground = handle;
 
     public void FocusDesktop()

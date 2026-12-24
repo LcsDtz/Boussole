@@ -25,6 +25,9 @@ public sealed class Camera
     /// <summary>L'écran le plus proche de ce qu'on regarde.</summary>
     public Zone Nearest => ZoneMap.At(Round(X), Math.Abs(X) >= 0.5 ? 0 : Round(Y)) ?? Zone.Center;
 
+    /// <summary>Les écrans où la vue peut aller : devant un côté coupé, elle s'arrête au milieu.</summary>
+    public Func<Zone, bool> IsOpen { get; set; } = _ => true;
+
     /// <summary>Début d'un appui : la vue part tout de suite ; <see cref="Release"/> décide où elle s'arrête.</summary>
     public void Press(Direction direction, double step)
     {
@@ -32,7 +35,9 @@ public sealed class Camera
         // Deux appuis rapprochés s'additionnent : on repart de la destination prévue.
         var from = _target ?? (X, Y);
         var (dx, dy) = Vector(direction);
-        _tapTarget = dx != 0 ? (NextStop(from.X, dx, step), 0) : (0, NextStop(from.Y, dy, step));
+        // Rien de ce côté : la touche ne sert alors qu'à en revenir.
+        if (from.X * dx + from.Y * dy >= 0 && !IsOpen(Side(direction))) return;
+        _tapTarget = dx != 0 ? (ClampX(NextStop(from.X, dx, step)), 0) : (0, ClampY(NextStop(from.Y, dy, step)));
         _held = direction;
         _heldFor = 0;
         _target = null;
@@ -47,6 +52,7 @@ public sealed class Camera
 
     public void GlideTo(Zone zone)
     {
+        if (!IsOpen(zone)) return;
         _held = null;
         var (x, y) = ZoneMap.Offset(zone);
         _target = (x, y);
@@ -54,6 +60,7 @@ public sealed class Camera
 
     public void JumpTo(Zone zone)
     {
+        if (!IsOpen(zone)) return;
         _held = null;
         _target = null;
         (X, Y) = ZoneMap.Offset(zone);
@@ -76,12 +83,12 @@ public sealed class Camera
             {
                 // Vers les côtés depuis le haut ou le bas : on revient d'abord sur la ligne du milieu.
                 if (Y != 0) Y = Approach(Y, 0, distance * 2);
-                else X = Math.Clamp(X + dx * distance, -1, 1);
+                else X = ClampX(X + dx * distance);
             }
             else
             {
                 if (X != 0) X = Approach(X, 0, distance * 2);
-                else Y = Math.Clamp(Y + dy * distance, -1, 1);
+                else Y = ClampY(Y + dy * distance);
             }
             return true;
         }
@@ -104,6 +111,18 @@ public sealed class Camera
     }
 
     private bool OnOtherArm((double X, double Y) target) => X != target.X && Y != target.Y;
+
+    private double ClampX(double x) => Math.Clamp(x, IsOpen(Zone.Left) ? -1 : 0, IsOpen(Zone.Right) ? 1 : 0);
+
+    private double ClampY(double y) => Math.Clamp(y, IsOpen(Zone.Up) ? -1 : 0, IsOpen(Zone.Down) ? 1 : 0);
+
+    private static Zone Side(Direction direction) => direction switch
+    {
+        Direction.Up => Zone.Up,
+        Direction.Down => Zone.Down,
+        Direction.Left => Zone.Left,
+        _ => Zone.Right,
+    };
 
     // Avance le long de la croix : d'une branche à l'autre, on passe par le centre, jamais en diagonale.
     private void Travel((double X, double Y) target, double distance)

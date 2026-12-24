@@ -38,8 +38,22 @@ public sealed class AppConfig
     public double ScrollStep { get; set; } = 0.5;
     public string? ScreenName { get; set; }
 
+    /// <summary>Côtés coupés : on n'y va plus, et rien ne passe par ce bord de l'écran.</summary>
+    public List<Zone> DisabledSides { get; set; } = [];
+
+    /// <summary>Le milieu reste en place ; les autres écrans glissent par-dessus.</summary>
+    public bool LockCenter { get; set; }
+
+    /// <summary>Les raccourcis changés par l'utilisateur ; les autres gardent leur combinaison d'origine.</summary>
+    public Dictionary<ShortcutAction, Shortcut> Shortcuts { get; set; } = [];
+
     /// <summary>Vrai tant que des fenêtres sont prises en charge. Resté vrai au lancement : arrêt brutal.</summary>
     public bool InUse { get; set; }
+
+    public bool IsOpen(Zone zone) => zone == Zone.Center || !DisabledSides.Contains(zone);
+
+    public Shortcut ShortcutFor(ShortcutAction action) =>
+        Shortcuts.TryGetValue(action, out var chosen) ? chosen : Shortcut.Default(action, Modifiers);
 }
 
 public static class ConfigStore

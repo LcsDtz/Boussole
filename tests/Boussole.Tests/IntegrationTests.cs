@@ -201,6 +201,103 @@ internal static class IntegrationTests
                 Check.Equal(0, config.Windows.Count, "cases");
             });
 
+            var wide = new RelativeRect(0.05, 0.05, 0.8, 0.85);
+            // Un point au milieu de la place de A.
+            var spot = View(placeA);
+            var (spotX, spotY) = (spot.X + spot.Width / 2, spot.Y + spot.Height / 2);
+
+            Check.Run("milieu verrouillé : un saut fait passer la droite par-dessus sans qu'il bouge", () =>
+            {
+                entryA = board.Add(a, Zone.Center);
+                entryB = board.Add(b, Zone.Right);
+                board.Move(entryA, Zone.Center, placeA);
+                board.Move(entryB, Zone.Right, wide);
+                board.SetLock(true);
+                Settle();
+                var home = system.GetOuterBounds(a.Handle);
+
+                board.Jump(Direction.Right);
+                var moved = false;
+                Glide(board, () => moved |= system.GetOuterBounds(a.Handle) != home);
+                Check.Equal(1.0, board.Camera.X, "position");
+                Check.True(!moved, "A a bougé");
+                Near(View(wide), system.GetBounds(b.Handle), "B");
+                Check.True(At(spotX, spotY) == b.Handle, "B n'est pas devant A");
+
+                board.Jump(Direction.Left);
+                Glide(board, () => moved |= system.GetOuterBounds(a.Handle) != home);
+                Check.True(!moved, "A a bougé au retour");
+                Hidden(system, b, "B");
+                Check.True(At(spotX, spotY) == a.Handle, "A n'est pas revenue devant");
+                board.SetLock(false);
+            });
+
+            Check.Run("côté gauche désactivé : rien ne passe à gauche de l'écran", () =>
+            {
+                board.SetSide(Zone.Left, false);
+                Settle();
+                var leftmost = int.MaxValue;
+                void Look()
+                {
+                    foreach (var window in new[] { a, b })
+                    {
+                        var frame = system.GetBounds(window.Handle);
+                        if (system.IsShowing(window.Handle)) leftmost = Math.Min(leftmost, frame.X);
+                    }
+                }
+
+                Tap(board, Direction.Left);
+                Check.Equal(0.0, board.Camera.X, "parti à gauche");
+                board.Press(Direction.Right);
+                var watch = Stopwatch.StartNew();
+                var last = 0.0;
+                while (watch.Elapsed.TotalSeconds < 1.3)
+                {
+                    Thread.Sleep(15);
+                    var now = watch.Elapsed.TotalSeconds;
+                    board.Advance(Math.Min(now - last, 0.05));
+                    last = now;
+                    Look();
+                }
+                board.Release();
+                Glide(board, Look);
+                Check.Equal(1.0, board.Camera.X, "à droite");
+                Check.True(leftmost >= screen.X, $"une fenêtre est passée à x={leftmost}");
+                Check.True(!HasRegion(a.Handle), "masquage inutile sur A");
+                Check.True(At(spotX, spotY) == b.Handle, "B n'est pas devant A");
+                board.Jump(Direction.Left);
+                Glide(board);
+                Hidden(system, b, "B");
+                board.SetSide(Zone.Left, true);
+            });
+
+            Check.Run("agrandie puis rangée, et réduite puis reprise, une fenêtre va droit à sa place", () =>
+            {
+                system.Maximize(a.Handle);
+                Settle();
+                board.Capture();
+                board.JumpTo(Zone.Down);
+                Settle();
+                Check.True(!system.IsMaximized(a.Handle), "encore agrandie");
+                Hidden(system, a, "A");
+                board.JumpTo(Zone.Center);
+                Settle();
+                Check.True(system.IsMaximized(a.Handle), "A devrait être agrandie");
+
+                board.Remove(entryA);
+                Settle();
+                ShowWindow(a.Handle, 6); // réduire
+                Settle();
+                Check.True(system.IsMinimized(a.Handle), "A non réduite");
+                entryA = board.Add(a, Zone.Center);
+                Settle();
+                Check.True(!system.IsMinimized(a.Handle), "encore réduite");
+                Near(entryA.Rect.ToPixels(area), system.GetBounds(a.Handle), "A");
+                board.Clear();
+                Settle();
+                Near(originals[a.Handle], system.GetBounds(a.Handle), "A rendue à sa place d'avant");
+            });
+
             Check.Run("en quittant, les fenêtres retrouvent leur place", () =>
             {
                 entryA = board.Add(a, Zone.Center);
@@ -244,7 +341,7 @@ internal static class IntegrationTests
         Glide(board);
     }
 
-    private static void Glide(Board board)
+    private static void Glide(Board board, Action? eachFrame = null)
     {
         var watch = Stopwatch.StartNew();
         var last = 0.0;
@@ -254,8 +351,11 @@ internal static class IntegrationTests
             var now = watch.Elapsed.TotalSeconds;
             var moving = board.Advance(Math.Min(now - last, 0.05));
             last = now;
+            eachFrame?.Invoke();
             if (!moving) break;
         }
         Settle();
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int command);
 }

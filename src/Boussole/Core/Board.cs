@@ -34,6 +34,7 @@ public sealed class Board
         _clock = clock ?? (() => Environment.TickCount64);
         _interrupted = config.InUse;
         config.InUse = true;
+        Camera.IsOpen = config.IsOpen;
     }
 
     public Camera Camera { get; } = new();
@@ -54,14 +55,23 @@ public sealed class Board
     // ----- Mouvements de la vue -----
 
     /// <summary>Début d'un appui sur une flèche.</summary>
-    public void Press(Direction direction)
+    public void Press(Direction direction) => Press(direction, config.ScrollStep);
+
+    public void Release() => Camera.Release();
+
+    /// <summary>Un écran entier d'un coup.</summary>
+    public void Jump(Direction direction)
+    {
+        Press(direction, 1);
+        Release();
+    }
+
+    private void Press(Direction direction, double step)
     {
         Capture();
         _focusAfterMove = 0;
-        Camera.Press(direction, config.ScrollStep);
+        Camera.Press(direction, step);
     }
-
-    public void Release() => Camera.Release();
 
     public void GlideTo(Zone zone, nint focus = 0)
     {
@@ -91,6 +101,52 @@ public sealed class Board
         return false;
     }
 
+    // ----- Réglages du plan -----
+
+    /// <summary>Verrouillé, le milieu ne bouge plus : les autres écrans glissent par-dessus.</summary>
+    public void SetLock(bool locked)
+    {
+        if (config.LockCenter == locked) return;
+        Capture();
+        config.LockCenter = locked;
+        Rearrange();
+    }
+
+    /// <summary>Coupe ou rouvre un côté. Coupé, ses fenêtres retrouvent leur place et restent sur le plan.</summary>
+    public void SetSide(Zone side, bool open)
+    {
+        if (side == Zone.Center || config.IsOpen(side) == open) return;
+        Capture();
+        var there = config.Windows.Where(entry => entry.Zone == side).ToList();
+        if (open)
+        {
+            config.DisabledSides.Remove(side);
+            foreach (var entry in there)
+            {
+                if (HandleOf(entry) is var handle && handle != 0) RememberOriginal(entry, handle);
+            }
+        }
+        else
+        {
+            // La vue quitte d'abord le côté qu'on coupe.
+            var (x, y) = ZoneMap.Offset(side);
+            if (Camera.X * x + Camera.Y * y > 0) Camera.JumpTo(Zone.Center);
+            foreach (var entry in there)
+            {
+                Release(entry);
+                Forget(entry.Id);
+            }
+            config.DisabledSides.Add(side);
+        }
+        Rearrange();
+    }
+
+    private void Rearrange()
+    {
+        if (!Camera.Moving) Layout(settled: true);
+        Changed?.Invoke();
+    }
+
     // ----- Contenu du plan -----
 
     public WindowEntry Add(WindowInfo window, Zone zone)
@@ -103,6 +159,8 @@ public sealed class Board
 
         var handle = window.Handle;
         windows.Recover(handle);
+        // Réduite, sa place d'origine ne se lit pas : on la rouvre d'abord.
+        if (windows.IsMinimized(handle)) windows.Unminimize(handle);
         var (width, height) = PreferredSize(handle);
         var entry = new WindowEntry
         {
@@ -116,6 +174,7 @@ public sealed class Board
         config.Windows.Add(entry);
         _handles[entry.Id] = handle;
         Present(entry);
+        KeepOverlayOnTop();
         Changed?.Invoke();
         return entry;
     }
@@ -126,7 +185,10 @@ public sealed class Board
     /// <summary>Déplace ou redimensionne une fenêtre depuis la carte.</summary>
     public void Move(WindowEntry entry, Zone zone, RelativeRect rect)
     {
+        if (!config.IsOpen(zone)) return;
         Capture();
+        // Sortie d'un côté coupé, elle redevient la nôtre : on note d'abord où elle est.
+        if (!config.IsOpen(entry.Zone) && HandleOf(entry) is var handle && handle != 0) RememberOriginal(entry, handle);
         entry.Zone = zone;
         entry.Rect = rect;
         entry.Maximized = false;
@@ -135,6 +197,7 @@ public sealed class Board
         config.Windows.Add(entry);
         Present(entry);
         if (_shown.Contains(entry.Id)) windows.Raise(HandleOf(entry));
+        KeepOverlayOnTop();
         Changed?.Invoke();
     }
 
@@ -171,7 +234,7 @@ public sealed class Board
             return;
         }
         // On l'amène à l'écran d'abord : une demande de confirmation doit être visible.
-        if (ViewOf(entry) is null) JumpTo(entry.Zone, handle);
+        if (ViewOf(entry) is null || Covered(entry)) JumpTo(entry.Zone, handle);
         _ignored[entry.Id] = windows.ListWindows().Select(window => window.Handle).Where(h => h != handle).ToHashSet();
         windows.Close(handle);
     }
@@ -212,12 +275,19 @@ public sealed class Board
                 _handles[entry.Id] = window.Handle;
                 if (!_interrupted || entry.OriginalRect is null) RememberOriginal(entry, window.Handle);
                 changed = true;
+                // Côté coupé : elle reste où elle est, sauf rangée hors écran par un arrêt brutal.
+                if (!config.IsOpen(entry.Zone))
+                {
+                    if (!windows.IsMinimized(window.Handle) && !windows.IsShowing(window.Handle)) GiveBack(entry);
+                    continue;
+                }
                 if (Camera.Moving) continue;
 
                 // Une application qu'on vient de lancer ne doit pas disparaître : on glisse vers son écran.
-                if (ViewOf(entry) is null && windows.Foreground == window.Handle) follow = entry;
+                if ((ViewOf(entry) is null || Covered(entry)) && windows.Foreground == window.Handle) follow = entry;
                 else if (!windows.IsMinimized(window.Handle)) Present(entry);
             }
+            KeepOverlayOnTop();
         }
 
         if (follow is not null) GlideTo(follow.Zone, HandleOf(follow));
@@ -233,23 +303,32 @@ public sealed class Board
 
         var previous = _lastForeground;
         _lastForeground = root;
-        if (EntryFor(root) is not { } entry) return;
+        if (EntryFor(root) is not { } entry || !config.IsOpen(entry.Zone)) return;
         _lastFocused = root;
         if (Camera.Moving || _clock() < _quietUntil) return;
-
-        // Visible même en partie : on ne bouge pas la vue sous les yeux de l'utilisateur.
-        if (ViewOf(entry) is not null)
-        {
-            if (!windows.IsMinimized(root) && !windows.IsShowing(root)) Present(entry);
-            return;
-        }
-        // Posée à la main sur un autre écran : on la laisse s'y utiliser.
-        if (!windows.IsMinimized(root) && windows.IsOnOtherScreen(windows.GetOuterBounds(root))) return;
 
         // Quand la fenêtre active est réduite ou fermée, Windows en active une autre de son choix,
         // parfois une fenêtre rangée. Ce n'est pas une demande de changer d'écran.
         var fallback = previous != 0 && previous != root &&
             (!windows.Exists(previous) || windows.IsMinimized(previous) || !windows.IsVisible(previous));
+
+        // Visible même en partie : on ne bouge pas la vue sous les yeux de l'utilisateur.
+        if (ViewOf(entry) is not null)
+        {
+            if (!windows.IsMinimized(root) && !windows.IsShowing(root)) Present(entry);
+            if (Covered(entry))
+            {
+                // Le milieu retenu, recouvert : cliqué sur un bout resté visible, il prend le clavier et les écrans
+                // glissés restent devant ; appelé d'ailleurs (barre des tâches, Alt+Tab), on revient le montrer.
+                if (fallback) FocusView(0);
+                else if (windows.IsUnderPointer(root)) KeepOverlayOnTop();
+                else GlideTo(entry.Zone, root);
+            }
+            return;
+        }
+        // Posée à la main sur un autre écran : on la laisse s'y utiliser.
+        if (!windows.IsMinimized(root) && windows.IsOnOtherScreen(windows.GetOuterBounds(root))) return;
+
         if (fallback)
         {
             FocusView(0);
@@ -331,15 +410,29 @@ public sealed class Board
 
     // ----- Placement -----
 
+    // D'où l'on regarde un écran : le milieu verrouillé, ou retenu par un côté coupé, ne suit pas la vue.
+    private (double X, double Y) ViewpointOf(Zone zone)
+    {
+        if (zone != Zone.Center) return (Camera.X, Camera.Y);
+        if (config.LockCenter) return (0, 0);
+        // Le milieu sort par le bord opposé à celui qu'on regarde : coupé, ce bord le retient.
+        return (config.IsOpen(Camera.X > 0 ? Zone.Left : Zone.Right) ? Camera.X : 0,
+                config.IsOpen(Camera.Y > 0 ? Zone.Up : Zone.Down) ? Camera.Y : 0);
+    }
+
+    private bool CenterPinned => ViewpointOf(Zone.Center) != (Camera.X, Camera.Y);
+
     private RelativeRect InView(WindowEntry entry)
     {
         var (x, y) = ZoneMap.Offset(entry.Zone);
+        var (fromX, fromY) = ViewpointOf(entry.Zone);
         var area = entry.Area;
-        return area with { X = x + area.X - Camera.X, Y = y + area.Y - Camera.Y };
+        return area with { X = x + area.X - fromX, Y = y + area.Y - fromY };
     }
 
     private RelativeRect? ViewOf(WindowEntry entry)
     {
+        if (!config.IsOpen(entry.Zone)) return null;
         var view = InView(entry);
         var visible = view.X < 1 - Epsilon && view.X + view.Width > Epsilon &&
                       view.Y < 1 - Epsilon && view.Y + view.Height > Epsilon;
@@ -349,12 +442,16 @@ public sealed class Board
     // L'inverse de InView : reporte sur le plan un rectangle vu à l'écran.
     private void Attach(WindowEntry entry, RelativeRect view)
     {
-        var worldX = view.X + Camera.X;
-        var worldY = view.Y + Camera.Y;
-        var zone = ZoneMap.At((int)Math.Floor(worldX + view.Width / 2), (int)Math.Floor(worldY + view.Height / 2));
-        if (zone is { } found) entry.Zone = found;
+        // Une fenêtre du milieu retenu reste au milieu, où qu'on regarde.
+        if (entry.Zone != Zone.Center || !CenterPinned)
+        {
+            var zone = ZoneMap.At((int)Math.Floor(view.X + Camera.X + view.Width / 2),
+                (int)Math.Floor(view.Y + Camera.Y + view.Height / 2));
+            if (zone is { } found && config.IsOpen(found)) entry.Zone = found;
+        }
         var (x, y) = ZoneMap.Offset(entry.Zone);
-        entry.Rect = view with { X = worldX - x, Y = worldY - y };
+        var (fromX, fromY) = ViewpointOf(entry.Zone);
+        entry.Rect = view with { X = view.X + fromX - x, Y = view.Y + fromY - y };
     }
 
     private void Settle()
@@ -368,16 +465,25 @@ public sealed class Board
 
     private void Layout(bool settled)
     {
-        // Ce qui est visible d'abord, pour ne pas laisser de vide entre les deux.
-        foreach (var entry in config.Windows)
+        // Ce qui est visible d'abord, pour ne pas laisser de vide entre les deux ; le milieu retenu avant le reste,
+        // qui doit passer par-dessus.
+        var pinned = CenterPinned;
+        var raisedBelow = false;
+        foreach (var entry in config.Windows.OrderBy(e => pinned && e.Zone == Zone.Center ? 0 : 1))
         {
             var handle = HandleOf(entry);
-            if (handle != 0 && !windows.IsMinimized(handle) && ViewOf(entry) is { } view) Show(entry, handle, view, settled);
+            if (handle == 0 || windows.IsMinimized(handle) || ViewOf(entry) is not { } view) continue;
+            var raised = Show(entry, handle, view, settled);
+            if (!pinned) continue;
+            if (entry.Zone == Zone.Center) raisedBelow |= raised;
+            else if (!raised && (raisedBelow || settled)) windows.Raise(handle);
         }
         foreach (var entry in config.Windows)
         {
             var handle = HandleOf(entry);
-            if (handle != 0 && (windows.IsMinimized(handle) || ViewOf(entry) is null)) Hide(entry, handle);
+            // Un côté coupé : ses fenêtres ont été rendues, on n'y touche plus.
+            if (handle != 0 && config.IsOpen(entry.Zone) && (windows.IsMinimized(handle) || ViewOf(entry) is null))
+                Hide(entry, handle);
         }
     }
 
@@ -385,30 +491,57 @@ public sealed class Board
     private void Present(WindowEntry entry)
     {
         var handle = HandleOf(entry);
-        if (handle == 0) return;
+        if (handle == 0 || !config.IsOpen(entry.Zone)) return;
         if (ViewOf(entry) is { } view) Show(entry, handle, view, settled: !Camera.Moving);
         else Hide(entry, handle);
     }
 
-    private void Show(WindowEntry entry, nint handle, RelativeRect view, bool settled)
+    // Vrai si la fenêtre vient de passer devant les autres.
+    private bool Show(WindowEntry entry, nint handle, RelativeRect view, bool settled)
     {
-        if (!windows.Place(handle, view.ToPixels(windows.WorkArea), settled))
+        var (x, y) = ZoneMap.Offset(entry.Zone);
+        var (fromX, fromY) = ViewpointOf(entry.Zone);
+        var maximize = entry.Maximized && Math.Abs(fromX - x) < Epsilon && Math.Abs(fromY - y) < Epsilon;
+
+        // Déjà agrandie à sa place (le milieu retenu, par exemple) : la replacer la ferait clignoter.
+        var inPlace = maximize && windows.IsMaximized(handle) && !windows.IsOnOtherScreen(windows.GetBounds(handle));
+        if (!inPlace && !windows.Place(handle, view.ToPixels(windows.WorkArea), settled))
         {
             _blocked.Add(entry.Id);
-            return;
+            return false;
         }
         _blocked.Remove(entry.Id);
-        if (_shown.Add(entry.Id)) windows.Raise(handle);
+        var raised = _shown.Add(entry.Id);
+        if (raised) windows.Raise(handle);
 
         if (!settled)
         {
             _settled.Remove(entry.Id);
-            return;
+            return raised;
         }
-        var (x, y) = ZoneMap.Offset(entry.Zone);
-        var maximize = entry.Maximized && Math.Abs(Camera.X - x) < Epsilon && Math.Abs(Camera.Y - y) < Epsilon;
-        if (maximize) windows.Maximize(handle);
+        if (maximize && !inPlace) windows.Maximize(handle);
         _settled[entry.Id] = (windows.GetOuterBounds(handle), maximize);
+        return raised;
+    }
+
+    // Les fenêtres des autres écrans que l'on voit en ce moment, avec leur place à l'écran.
+    private List<(nint Handle, RelativeRect View)> Sliding() =>
+        config.Windows
+            .Where(entry => entry.Zone != Zone.Center)
+            .Select(entry => (Handle: HandleOf(entry), View: ViewOf(entry)))
+            .Where(c => c.Handle != 0 && c.View is not null && !windows.IsMinimized(c.Handle))
+            .Select(c => (c.Handle, c.View!.Value))
+            .ToList();
+
+    // Vrai si un écran glissé par-dessus le milieu retenu cache un bout de cette fenêtre.
+    private bool Covered(WindowEntry entry) =>
+        entry.Zone == Zone.Center && CenterPinned && ViewOf(entry) is { } view &&
+        Sliding().Any(over => Overlap(view, over.View) > Epsilon);
+
+    private void KeepOverlayOnTop()
+    {
+        if (!CenterPinned) return;
+        foreach (var (handle, _) in Sliding()) windows.Raise(handle);
     }
 
     private void Hide(WindowEntry entry, nint handle)
@@ -420,7 +553,13 @@ public sealed class Board
         else _blocked.Add(entry.Id);
     }
 
+    // Les fenêtres d'un côté coupé ont déjà été rendues.
     private void Release(WindowEntry entry)
+    {
+        if (config.IsOpen(entry.Zone)) GiveBack(entry);
+    }
+
+    private void GiveBack(WindowEntry entry)
     {
         var handle = HandleOf(entry);
         if (handle == 0 || !windows.Exists(handle)) return;
@@ -440,9 +579,11 @@ public sealed class Board
     private void FocusView(nint preferred)
     {
         var candidates = config.Windows
-            .Select(entry => (Handle: HandleOf(entry), View: ViewOf(entry)))
+            .Select(entry => (Entry: entry, Handle: HandleOf(entry), View: ViewOf(entry)))
             .Where(c => c.Handle != 0 && c.View is not null && windows.Exists(c.Handle) &&
                         windows.IsVisible(c.Handle) && !windows.IsMinimized(c.Handle))
+            // Recouverte par un écran glissé : lui rendre le clavier la ferait repasser devant.
+            .Where(c => !Covered(c.Entry))
             .OrderByDescending(c => VisibleArea(c.View!.Value))
             .Select(c => c.Handle)
             .ToList();
@@ -463,9 +604,11 @@ public sealed class Board
         windows.Focus(target);
     }
 
-    private static double VisibleArea(RelativeRect view) =>
-        Math.Max(0, Math.Min(1, view.X + view.Width) - Math.Max(0, view.X)) *
-        Math.Max(0, Math.Min(1, view.Y + view.Height) - Math.Max(0, view.Y));
+    private static double VisibleArea(RelativeRect view) => Overlap(view, new RelativeRect(0, 0, 1, 1));
+
+    private static double Overlap(RelativeRect a, RelativeRect b) =>
+        Math.Max(0, Math.Min(a.X + a.Width, b.X + b.Width) - Math.Max(a.X, b.X)) *
+        Math.Max(0, Math.Min(a.Y + a.Height, b.Y + b.Height) - Math.Max(a.Y, b.Y));
 
     private void RememberOriginal(WindowEntry entry, nint handle)
     {
