@@ -3,7 +3,7 @@
 Un bureau plus grand que ton écran. Boussole range tes fenêtres sur cinq écrans disposés en croix : ton écran est
 une vue sur ce plan, que tu fais glisser au clavier ou à la souris.
 
-### [⬇ Télécharger Boussole pour Windows](https://github.com/LcsDtz/boussole/releases/latest/download/Boussole.exe)
+### [⬇ Télécharger Boussole pour Windows](https://github.com/LcsDtz/Boussole/releases/latest/download/Boussole.exe)
 
 Un seul fichier d'environ 62 Mo, pour Windows 10 ou 11. [Comment l'installer](#installer).
 
@@ -16,7 +16,7 @@ bureau et les applications sont inventés.
 
 Il faut Windows 10 ou 11 (64 bits), et rien d'autre. Seul Windows 11 a été essayé.
 
-1. [Télécharge `Boussole.exe`](https://github.com/LcsDtz/boussole/releases/latest/download/Boussole.exe). Si le
+1. [Télécharge `Boussole.exe`](https://github.com/LcsDtz/Boussole/releases/latest/download/Boussole.exe). Si le
    navigateur le met de côté comme « pas couramment téléchargé », ouvre le menu **⋯** à côté du fichier, puis
    **Conserver**.
 2. Double-clique sur le fichier téléchargé. Si Windows affiche « Windows a protégé votre ordinateur », c'est que le
