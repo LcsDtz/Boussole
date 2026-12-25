@@ -1,6 +1,7 @@
 namespace Boussole.Core;
 
-public sealed record WindowInfo(nint Handle, string Title, string ProcessName, string ClassName, int ProcessId);
+public sealed record WindowInfo(
+    nint Handle, string Title, string ProcessName, string ClassName, int ProcessId, string AppId = "");
 
 /// <summary>Ce que le plan attend de Windows. Remplacé par un faux dans les tests.</summary>
 public interface IWindowSystem
@@ -54,6 +55,15 @@ public interface IWindowSystem
 
     /// <summary>Rouvre une fenêtre réduite, là où elle était.</summary>
     void Unminimize(nint handle);
+
+    /// <summary>Réduit la fenêtre dans la barre des tâches, sans toucher au clavier.</summary>
+    void Minimize(nint handle);
+
+    /// <summary>
+    /// De quoi rouvrir cette application. « withPage » : lire aussi la page ouverte dans un navigateur
+    /// (jamais en navigation privée).
+    /// </summary>
+    AppLaunch? DescribeLaunch(nint handle, bool withPage);
 
     /// <summary>Range la fenêtre hors de tous les écrans.</summary>
     bool Park(nint handle);

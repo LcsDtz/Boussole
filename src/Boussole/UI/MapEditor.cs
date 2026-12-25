@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Media;
 using System.Windows.Shapes;
 using Boussole.Core;
 using Boussole.Native;
@@ -14,13 +13,15 @@ internal sealed class MapEditor
     private const double MiniWidth = 400;
     private const double DragThreshold = 4;
 
+    private readonly IDesktop _desktop;
     private readonly Board _board;
     private readonly Grid _surface;
     private readonly AudioMixer _mixer;
     private readonly Dictionary<Zone, ZoneCard> _cards = [];
     private readonly Rectangle _view = new()
     {
-        Stroke = new SolidColorBrush(Color.FromRgb(0xED, 0x1C, 0x24)),
+        RadiusX = 6,
+        RadiusY = 6,
         StrokeThickness = 3,
         StrokeDashArray = [3, 2],
         IsHitTestVisible = false,
@@ -28,7 +29,7 @@ internal sealed class MapEditor
     private readonly Border _ghost = new()
     {
         BorderThickness = new Thickness(2),
-        CornerRadius = new CornerRadius(3),
+        CornerRadius = new CornerRadius(8),
         IsHitTestVisible = false,
         Visibility = Visibility.Collapsed,
     };
@@ -48,9 +49,11 @@ internal sealed class MapEditor
     public event Action? LockRequested;
     public event Action<Zone>? SideRequested;
 
-    public MapEditor(Board board, Grid surface, Grid map, Canvas overlay, AudioMixer mixer, double aspect)
+    public MapEditor(IDesktop desktop, Board board, Grid surface, Grid map, Canvas overlay, AudioMixer mixer, double aspect)
     {
+        _desktop = desktop;
         _board = board;
+        _view.SetResourceReference(Shape.StrokeProperty, "Accent");
         _surface = surface;
         _mixer = mixer;
 
@@ -137,7 +140,7 @@ internal sealed class MapEditor
         var processIds = Tiles.Values
             .Select(tile => _board.HandleOf(tile.Entry))
             .Where(handle => handle != 0)
-            .Select(Win32WindowSystem.ProcessIdOf)
+            .Select(_desktop.ProcessIdOf)
             .ToList();
         var audio = processIds.Count == 0 ? [] : _mixer.Read(processIds);
 
@@ -145,15 +148,17 @@ internal sealed class MapEditor
         {
             var entry = tile.Entry;
             var handle = _board.HandleOf(entry);
-            var app = AppNames.For(handle, entry.ProcessName);
-            var title = AppNames.ShortTitle(handle != 0 ? Win32WindowSystem.TitleOf(handle) : entry.Title, app);
+            var app = _desktop.AppNameOf(handle, entry.ProcessName);
+            if (entry.Launch?.ProfileName is { Length: > 0 } profile) app += $" · {profile}";
+            var title = AppNames.ShortTitle(handle != 0 ? _desktop.TitleOf(handle) : entry.Title,
+                _desktop.AppNameOf(handle, entry.ProcessName));
             var blocked = _board.IsBlocked(entry);
             var problem = !_board.Config.IsOpen(entry.Zone) ? "côté désactivé"
                 : handle == 0 ? "pas ouverte"
                 : blocked ? "⚠ administrateur : déplacement refusé"
-                : !NativeMethods.IsWindowVisible(handle) ? "masquée (zone de notification)"
+                : !_desktop.IsShown(handle) ? "masquée (zone de notification)"
                 : null;
-            var state = handle == 0 ? null : audio.GetValueOrDefault(Win32WindowSystem.ProcessIdOf(handle));
+            var state = handle == 0 ? null : audio.GetValueOrDefault(_desktop.ProcessIdOf(handle));
             tile.Update(app, title, problem, handle != 0, state?.Muted == true, blocked);
             if (Sound.Entry?.Id == entry.Id) Sound.Update(state);
         }
@@ -177,7 +182,7 @@ internal sealed class MapEditor
     private WindowTile CreateTile(WindowEntry entry)
     {
         var handle = _board.HandleOf(entry);
-        var tile = new WindowTile(entry, WindowIcons.For(handle));
+        var tile = new WindowTile(entry, handle != 0 ? _desktop.IconOf(handle) : _desktop.IconOfFile(entry.Launch?.Path));
 
         Wire(tile, tile.Body, Grip.Move);
         foreach (var (grip, thumb) in tile.Handles) Wire(tile, thumb, grip);
@@ -188,9 +193,9 @@ internal sealed class MapEditor
         tile.SoundButton.Click += (_, _) =>
         {
             var window = _board.HandleOf(entry);
-            var id = window == 0 ? 0 : Win32WindowSystem.ProcessIdOf(window);
+            var id = window == 0 ? 0 : _desktop.ProcessIdOf(window);
             var audio = window == 0 ? null : _mixer.Read([id]).GetValueOrDefault(id);
-            Sound.Open(entry, AppNames.For(window, entry.ProcessName), tile.SoundButton, audio);
+            Sound.Open(entry, _desktop.AppNameOf(window, entry.ProcessName), tile.SoundButton, audio);
         };
         return tile;
     }
@@ -235,7 +240,7 @@ internal sealed class MapEditor
     private void WithProcess(WindowEntry entry, Action<int> action)
     {
         var handle = _board.HandleOf(entry);
-        if (handle != 0) action(Win32WindowSystem.ProcessIdOf(handle));
+        if (handle != 0) action(_desktop.ProcessIdOf(handle));
     }
 
     // ----- Glisser-déposer -----
@@ -318,13 +323,13 @@ internal sealed class MapEditor
 
     private void ShowGhost(double x, double y, double width, double height, bool valid)
     {
-        _ghost.Background = new SolidColorBrush(valid ? Color.FromArgb(0x55, 0x25, 0x63, 0xEB) : Color.FromArgb(0x40, 0x6B, 0x72, 0x80));
-        _ghost.BorderBrush = valid ? Brushes.Black : Brushes.Gray;
+        _ghost.SetResourceReference(Border.BackgroundProperty, valid ? "Ghost" : "SurfaceAlt");
+        _ghost.SetResourceReference(Border.BorderBrushProperty, valid ? "Primary" : "Muted");
         _ghost.Width = width;
         _ghost.Height = height;
         _ghost.Child = new TextBlock
         {
-            Text = valid ? AppNames.For(_board.HandleOf(_drag!.Tile.Entry), _drag.Tile.Entry.ProcessName) : "Annuler",
+            Text = valid ? _desktop.AppNameOf(_board.HandleOf(_drag!.Tile.Entry), _drag.Tile.Entry.ProcessName) : "Annuler",
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,

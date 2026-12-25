@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
 using Boussole.Core;
 using Boussole.Native;
 
@@ -19,7 +18,6 @@ internal sealed class ShortcutsWindow : Window
     private readonly TextBlock _message = new()
     {
         TextWrapping = TextWrapping.Wrap,
-        Foreground = new SolidColorBrush(Color.FromRgb(0xB4, 0x53, 0x09)),
         Margin = new Thickness(0, 10, 0, 0),
         MinHeight = 36,
     };
@@ -28,13 +26,13 @@ internal sealed class ShortcutsWindow : Window
     public ShortcutsWindow(AppConfig config)
     {
         _config = config;
+        ThemeManager.Dress(this);
+        _message.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
         Title = "Raccourcis";
         Width = 560;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        FontFamily = new FontFamily("Segoe UI");
-        FontSize = 13;
 
         var rows = new Grid();
         rows.ColumnDefinitions.Add(new ColumnDefinition());
@@ -79,7 +77,13 @@ internal sealed class ShortcutsWindow : Window
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 10),
         });
-        content.Children.Add(rows);
+        // Sur un petit écran, la liste défile plutôt que de dépasser.
+        content.Children.Add(new ScrollViewer
+        {
+            Content = rows,
+            MaxHeight = Math.Max(200, SystemParameters.WorkArea.Height - 230),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        });
         content.Children.Add(_message);
         content.Children.Add(footer);
         Content = content;

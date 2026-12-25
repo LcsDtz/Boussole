@@ -16,18 +16,17 @@ internal sealed class WindowTile : Grid
 {
     private const double Edge = 6;
     private const double Corner = 10;
-    private static readonly Brush Red = new SolidColorBrush(Color.FromRgb(0xE1, 0x1D, 0x48));
-    private static readonly FontFamily Glyphs = new("Segoe MDL2 Assets");
+    private static readonly FontFamily Glyphs = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
-    private readonly Border _frame = new() { Background = Brushes.White, BorderBrush = Brushes.Black, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(3) };
+    private readonly Border _frame = new() { BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(8) };
     private readonly StackPanel _text = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _app = new() { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
-    private readonly TextBlock _title = new() { FontSize = 11, Foreground = Brushes.DimGray, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
+    private readonly TextBlock _title = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
 
     public WindowEntry Entry { get; }
     public Thumb Body { get; } = MakeThumb(Cursors.SizeAll);
-    public Button SoundButton { get; } = MakeButton("\uE767");
-    public Button CloseButton { get; } = MakeButton("\uE8BB");
+    public Button SoundButton { get; } = MakeButton("\uE767", "Primary", "PrimaryText");
+    public Button CloseButton { get; } = MakeButton("\uE8BB", "Danger", null);
 
     /// <summary>Les poignées de redimensionnement, par bord ou coin.</summary>
     public Dictionary<Grip, Thumb> Handles { get; } = [];
@@ -36,15 +35,22 @@ internal sealed class WindowTile : Grid
     {
         Entry = entry;
 
-        var name = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        // Un DockPanel, pour qu'un long nom soit coupé par des points plutôt que rogné.
+        var name = new DockPanel { HorizontalAlignment = HorizontalAlignment.Center };
         if (icon is not null)
-            name.Children.Add(new Image { Source = icon, Width = 14, Height = 14, Margin = new Thickness(0, 0, 4, 0) });
+            name.Children.Add(new Image { Source = icon, Width = 14, Height = 14, Margin = new Thickness(0, 0, 5, 0) });
         name.Children.Add(_app);
         _text.Children.Add(name);
         _text.Children.Add(_title);
         _frame.Child = _text;
+        _frame.SetResourceReference(Border.BackgroundProperty, "Surface");
+
+        // La barre de titre de la mini-fenêtre.
+        var bar = new Border { Height = 29, VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(7, 7, 0, 0), Margin = new Thickness(1.5, 1.5, 1.5, 0) };
+        bar.SetResourceReference(Border.BackgroundProperty, "SurfaceAlt");
 
         Children.Add(_frame);
+        Children.Add(bar);
         Children.Add(Body);
 
         AddHandle(Grip.Left, Cursors.SizeWE, HorizontalAlignment.Left, VerticalAlignment.Stretch, Edge, double.NaN);
@@ -58,8 +64,8 @@ internal sealed class WindowTile : Grid
 
         SoundButton.HorizontalAlignment = HorizontalAlignment.Left;
         CloseButton.HorizontalAlignment = HorizontalAlignment.Right;
-        SoundButton.Margin = new Thickness(Edge, Edge, 0, 0);
-        CloseButton.Margin = new Thickness(0, Edge, Edge, 0);
+        SoundButton.Margin = new Thickness(Edge, 5, 0, 0);
+        CloseButton.Margin = new Thickness(0, 5, Edge, 0);
         Children.Add(SoundButton);
         Children.Add(CloseButton);
     }
@@ -71,15 +77,15 @@ internal sealed class WindowTile : Grid
         Height = height;
         _text.Visibility = height >= 46 ? Visibility.Visible : Visibility.Collapsed;
         _title.Visibility = height >= 72 ? Visibility.Visible : Visibility.Collapsed;
-        _text.Margin = new Thickness(6, height >= 90 ? 6 : 24, 6, 0);
+        _text.Margin = new Thickness(6, height >= 90 ? 8 : 26, 6, 0);
     }
 
     public void Update(string app, string title, string? problem, bool open, bool muted, bool warning)
     {
         _app.Text = app;
         _title.Text = problem ?? title;
-        _title.Foreground = warning ? Brushes.DarkOrange : Brushes.DimGray;
-        _frame.BorderBrush = warning ? Brushes.DarkOrange : Brushes.Black;
+        _title.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Warning" : "Muted");
+        _frame.SetResourceReference(Border.BorderBrushProperty, warning ? "Warning" : "Primary");
         _frame.Opacity = open ? 1 : 0.5;
         Body.ToolTip = $"{app}\n{problem ?? title}\n\nGlisse pour déplacer, tire un bord pour redimensionner.\nDouble-clic : aller la voir. Clic droit : autres choix.";
         SoundButton.Content = muted ? "\uE74F" : "\uE767";
@@ -109,17 +115,17 @@ internal sealed class WindowTile : Grid
         return new Thumb { Cursor = cursor, Template = new ControlTemplate(typeof(Thumb)) { VisualTree = area } };
     }
 
-    private static Button MakeButton(string glyph)
+    private static Button MakeButton(string glyph, string colour, string? foreground)
     {
         var face = new FrameworkElementFactory(typeof(Border));
-        face.SetValue(Border.BackgroundProperty, Red);
-        face.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
+        face.SetResourceReference(Border.BackgroundProperty, colour);
+        face.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
         var label = new FrameworkElementFactory(typeof(ContentPresenter));
         label.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
         label.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
         face.AppendChild(label);
 
-        return new Button
+        var button = new Button
         {
             Content = glyph,
             Width = 22,
@@ -131,5 +137,7 @@ internal sealed class WindowTile : Grid
             Cursor = Cursors.Hand,
             Template = new ControlTemplate(typeof(Button)) { VisualTree = face },
         };
+        if (foreground is not null) button.SetResourceReference(Control.ForegroundProperty, foreground);
+        return button;
     }
 }

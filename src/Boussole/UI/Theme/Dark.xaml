@@ -1,0 +1,33 @@
+﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="Bg" Color="#160F22" />
+    <SolidColorBrush x:Key="Surface" Color="#221833" />
+    <SolidColorBrush x:Key="SurfaceAlt" Color="#2D2142" />
+    <SolidColorBrush x:Key="Screen" Color="#1A1229" />
+    <SolidColorBrush x:Key="Border" Color="#40305C" />
+    <SolidColorBrush x:Key="Text" Color="#F1EAFD" />
+    <SolidColorBrush x:Key="Muted" Color="#B3A0D0" />
+    <SolidColorBrush x:Key="Primary" Color="#A97FF0" />
+    <SolidColorBrush x:Key="PrimaryHover" Color="#BD9BF7" />
+    <SolidColorBrush x:Key="PrimaryText" Color="#1B0F2D" />
+    <SolidColorBrush x:Key="Accent" Color="#F590B4" />
+    <SolidColorBrush x:Key="AccentSoft" Color="#442345" />
+    <SolidColorBrush x:Key="Warning" Color="#FFC169" />
+    <SolidColorBrush x:Key="Danger" Color="#D9487A" />
+    <SolidColorBrush x:Key="Current" Color="#2C1B3A" />
+    <SolidColorBrush x:Key="Ghost" Color="#66A97FF0" />
+    <SolidColorBrush x:Key="ZoneCenter" Color="#F27AA4" />
+    <SolidColorBrush x:Key="ZoneUp" Color="#9C86D0" />
+    <SolidColorBrush x:Key="ZoneDown" Color="#7F9BE6" />
+    <SolidColorBrush x:Key="ZoneLeft" Color="#C57BD0" />
+    <SolidColorBrush x:Key="ZoneRight" Color="#66B2D4" />
+    <SolidColorBrush x:Key="Petal" Color="#D9769E" />
+    <SolidColorBrush x:Key="PetalLight" Color="#EFA6C1" />
+    <SolidColorBrush x:Key="Heart" Color="#A8356A" />
+    <SolidColorBrush x:Key="Stamen" Color="#F0B755" />
+    <SolidColorBrush x:Key="Lily" Color="#BFA7E8" />
+    <SolidColorBrush x:Key="LilyShade" Color="#8F72C4" />
+    <SolidColorBrush x:Key="LilyVein" Color="#5F3F99" />
+    <SolidColorBrush x:Key="Branch" Color="#6E5374" />
+    <SolidColorBrush x:Key="Leaf" Color="#5E8068" />
+</ResourceDictionary>

@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -192,7 +192,7 @@ internal static class UiTests
                 Lock().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Pump(500);
                 Check.True(board.Config.LockCenter, "pas verrouillé");
-                Check.Equal("🔒 Verrouillé", (string)Lock().Content, "bouton");
+                Check.Equal("Verrouillé", Label(Lock()), "bouton");
                 var home = system.GetBounds(b.Handle);
                 Hotkey(ShortcutAction.JumpRight);
                 Check.Equal(1.0, board.Camera.X, "à droite");
@@ -212,7 +212,7 @@ internal static class UiTests
                 Side().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Pump(500);
                 Check.True(!board.Config.IsOpen(Zone.Right), "toujours actif");
-                Check.Equal("Réactiver", (string)Side().Content, "bouton");
+                Check.Equal("Réactiver", Label(Side()), "bouton");
                 Check.Equal(Visibility.Collapsed, HeaderButton("Ajouter à Droite").Visibility, "ajout");
                 Near(originals[a.Handle], system.GetBounds(a.Handle), "fenêtre de droite rendue");
                 Check.Equal(2, map.Tiles.Count, "les cases sont gardées");
@@ -247,7 +247,7 @@ internal static class UiTests
                     Check.True(config.ShortcutFor(ShortcutAction.JumpRight).IsNone, "en double");
                     Check.True(dialog.Message.Contains("n'a plus de raccourci"), dialog.Message);
 
-                    if (capture is not null) Picture((FrameworkElement)dialog.Content, Brushes.White, Path.ChangeExtension(capture, ".raccourcis.png"));
+                    if (capture is not null) Picture((FrameworkElement)dialog.Content, dialog.Background, Path.ChangeExtension(capture, ".raccourcis.png"));
                     config.Shortcuts.Clear();
                 }
                 finally
@@ -305,6 +305,101 @@ internal static class UiTests
                 Near(originals[b.Handle], system.GetBounds(b.Handle), "B");
             });
 
+            Check.Run("un emplacement libre enregistre la scène, un clic la remet en place", () =>
+            {
+                first = board.Add(a, Zone.Center);
+                second = board.Add(b, Zone.Right);
+                board.Move(first, Zone.Center, new RelativeRect(0, 0, 0.5, 1));
+                board.Move(second, Zone.Right, new RelativeRect(0.5, 0, 0.5, 1));
+                Pump(300);
+                window.AskName = (_, _) => "Essai";
+                Press(HeaderButton("Scène 1"));
+                Pump(500);
+                Check.Equal("Essai", board.Config.Scenes[0]?.Name, "nom");
+
+                board.Move(first, Zone.Up, new RelativeRect(0, 0, 1, 1));
+                board.Move(second, Zone.Center, new RelativeRect(0, 0, 1, 1));
+                Pump(300);
+                Press(HeaderButton("Scène 1"));
+                Pump(700);
+                Check.Equal(Zone.Center, board.EntryFor(a.Handle)!.Zone, "A");
+                Check.Equal(Zone.Right, board.EntryFor(b.Handle)!.Zone, "B");
+                Near(new RelativeRect(0, 0, 0.5, 1).ToPixels(area), system.GetBounds(a.Handle), "A");
+                Hidden(system, b, "B");
+                if (capture is not null)
+                {
+                    window.ShowMap();
+                    Pump(400);
+                    Save(window, Path.ChangeExtension(capture, ".scenes.png"));
+                }
+            });
+
+            Check.Run("une application fermée est proposée, puis rouverte à sa place si l'on dit oui", () =>
+            {
+                system.Close(b.Handle);
+                Check.True(dummies.Exited(b), "B toujours ouverte");
+                Pump(500);
+
+                var asked = new List<Question>();
+                var launched = 0;
+                window.Start = _ =>
+                {
+                    launched++;
+                    dummies.Open("Essai B");
+                    return true;
+                };
+                window.Ask = question =>
+                {
+                    asked.Add(question);
+                    return false;
+                };
+                Press(HeaderButton("Scène 1"));
+                Pump(700);
+                Check.Equal("Ouvrir les applications ?", asked.Single().Title, "question");
+                Check.Equal(1, asked[0].Apps!.Count, "applications citées");
+                Check.Equal(0, launched, "lancées malgré « Non »");
+
+                window.Ask = question =>
+                {
+                    asked.Add(question);
+                    return true;
+                };
+                Press(HeaderButton("Scène 1"));
+                for (var i = 0; i < 30 && window.Launches.Busy; i++) Pump(500);
+                Check.Equal(1, launched, "lancées");
+                Check.True(!window.Launches.Busy && window.Launches.Failed.Count == 0, "attente non terminée");
+                var entry = board.Config.Windows.Single(e => e.Zone == Zone.Right);
+                var reopened = board.HandleOf(entry);
+                Check.True(reopened != 0 && reopened != b.Handle, "pas rattachée");
+                Check.True(!system.IsShowing(reopened), "elle devrait attendre sur l'écran de droite");
+                window.ClearAll();
+                Pump(700);
+            });
+
+            Check.Run("le mode sombre s'applique à toute la carte", () =>
+            {
+                var appearance = (ComboBox)window.FindName("AppearanceBox");
+                first = board.Add(a, Zone.Center);
+                Pump(400);
+                appearance.SelectedIndex = (int)Appearance.Dark;
+                Pump(600);
+                var background = ((SolidColorBrush)window.Background).Color;
+                Check.True(background.R < 0x40 && background.B < 0x50, $"fond {background}");
+                if (capture is not null)
+                {
+                    window.ShowMap();
+                    Pump(400);
+                    Save(window, Path.ChangeExtension(capture, ".sombre.png"));
+                    Windows(board.Config, capture);
+                }
+                appearance.SelectedIndex = (int)Appearance.Light;
+                Pump(400);
+                Check.True(((SolidColorBrush)window.Background).Color.R > 0xE0, "retour au clair");
+                if (capture is not null) Windows(board.Config, capture);
+                window.ClearAll();
+                Pump(500);
+            });
+
             Check.Run("la croix ferme l'application, puis enlève la case", () =>
             {
                 first = board.Add(a, Zone.Up);
@@ -340,6 +435,38 @@ internal static class UiTests
         Dispatcher.PushFrame(frame);
     }
 
+    private static string Label(Button button) => ((Panel)button.Content).Children.OfType<TextBlock>().Last().Text;
+
+    private static void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    // Les fenêtres annexes, photographiées pour les relire.
+    private static void Windows(AppConfig config, string capture)
+    {
+        var theme = ThemeManager.Dark ? "sombre" : "clair";
+        var apps = new[]
+        {
+            new AppLine(null, "Google Chrome, profil « Travail »", "https://exemple.fr/tableau-de-bord"),
+            new AppLine(null, "Spotify", "Spotify Premium"),
+        };
+        foreach (var (name, dialog) in new (string, Window)[]
+                 {
+                     ("bienvenue", new WelcomeWindow(config.ShortcutFor, InstallOffer.Install)),
+                     ("question", new DialogWindow(new Question("Ouvrir les applications ?",
+                         "La scène « Stream » utilise 2 applications qui ne sont pas ouvertes.", "Oui, les ouvrir", "Non", apps))),
+                     ("nom", new NameWindow("Nom de la scène", "Scène 2")),
+                 })
+        {
+            dialog.ShowActivated = false;
+            dialog.Show();
+            Pump(500);
+            var content = (FrameworkElement)dialog.Content;
+            var margin = content.Margin;
+            var frame = new Size(content.ActualWidth + margin.Left + margin.Right, content.ActualHeight + margin.Top + margin.Bottom);
+            Picture(content, dialog.Background, Path.ChangeExtension(capture, $".{name}.{theme}.png"), frame);
+            dialog.Close();
+        }
+    }
+
     private static void Drag(Thumb thumb, double dx, double dy)
     {
         thumb.RaiseEvent(new DragStartedEventArgs(0, 0));
@@ -371,16 +498,17 @@ internal static class UiTests
     }
 
     private static void Save(MainWindow window, string file) =>
-        Picture((FrameworkElement)window.FindName("Surface"), window.Background, file);
+        Picture((FrameworkElement)window.FindName("Page"), window.Background, file);
 
-    private static void Picture(FrameworkElement surface, Brush background, string file)
+    private static void Picture(FrameworkElement surface, Brush background, string file, Size? frame = null)
     {
-        var bounds = new Rect(0, 0, surface.ActualWidth, surface.ActualHeight);
+        var bounds = new Rect(frame ?? new Size(surface.ActualWidth, surface.ActualHeight));
         var picture = new DrawingVisual();
         using (var drawing = picture.RenderOpen())
         {
             drawing.DrawRectangle(background, null, bounds);
-            drawing.DrawRectangle(new VisualBrush(surface) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, bounds);
+            // La zone de l'image compte depuis le coin du parent : la marge de l'élément y est déjà.
+            drawing.DrawRectangle(new VisualBrush(surface) { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds }, null, bounds);
         }
         var bitmap = new RenderTargetBitmap((int)bounds.Width, (int)bounds.Height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(picture);

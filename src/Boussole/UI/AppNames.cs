@@ -32,6 +32,18 @@ internal static class AppNames
         }
     }
 
+    /// <summary>Le nom d'une application qui n'est pas ouverte, d'après son programme.</summary>
+    public static string ForFile(string? path, string processName)
+    {
+        if (Cache.TryGetValue(processName, out var known)) return known;
+        var fallback = processName.Length == 0 ? "Application" : char.ToUpperInvariant(processName[0]) + processName[1..];
+        if (path is null || !File.Exists(path)) return fallback;
+        var description = FileVersionInfo.GetVersionInfo(path).FileDescription?.Trim();
+        return string.IsNullOrEmpty(description) || description.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? fallback
+            : Cache[processName] = description;
+    }
+
     /// <summary>Le titre sans le nom de l'application répété à la fin.</summary>
     public static string ShortTitle(string title, string app)
     {

@@ -20,16 +20,51 @@ public sealed class WindowEntry
     public string ClassName { get; set; } = "";
     public string Title { get; set; } = "";
 
+    /// <summary>L'identité de la fenêtre pour Windows. Chrome en donne une différente à chaque profil.</summary>
+    public string AppId { get; set; } = "";
+
+    /// <summary>De quoi la rouvrir si elle est fermée.</summary>
+    public AppLaunch? Launch { get; set; }
+
     /// <summary>Position avant sa prise en charge, pour la lui rendre à la fermeture.</summary>
     public PixelRect? OriginalRect { get; set; }
     public bool OriginalMaximized { get; set; }
+
+    /// <summary>Une copie à part, pour une scène : sans la position d'origine, propre à chaque session.</summary>
+    public WindowEntry Copy() => new()
+    {
+        Zone = Zone,
+        Rect = Rect,
+        Maximized = Maximized,
+        ProcessName = ProcessName,
+        ClassName = ClassName,
+        Title = Title,
+        AppId = AppId,
+        Launch = Launch,
+    };
 }
 
 public enum HotkeyModifiers { CtrlAlt, CtrlAltShift, CtrlWinAlt }
 
+/// <summary>Clair, sombre, ou comme Windows.</summary>
+public enum Appearance { Auto, Light, Dark }
+
 public sealed class AppConfig
 {
+    public const int SceneCount = 5;
+
     public List<WindowEntry> Windows { get; set; } = [];
+
+    /// <summary>Toujours cinq emplacements ; vide quand rien n'y est enregistré.</summary>
+    public List<Scene?> Scenes { get; set; } = [null, null, null, null, null];
+
+    /// <summary>La dernière scène chargée ou enregistrée, -1 si aucune.</summary>
+    public int ActiveScene { get; set; } = -1;
+
+    public Appearance Appearance { get; set; }
+
+    /// <summary>Vrai une fois la présentation du premier lancement vue.</summary>
+    public bool Welcomed { get; set; }
     public HotkeyModifiers Modifiers { get; set; } = HotkeyModifiers.CtrlAlt;
     public bool EdgeNavigation { get; set; }
     public int EdgeDelayMs { get; set; } = 400;
@@ -72,7 +107,9 @@ public static class ConfigStore
         if (!File.Exists(path)) return new AppConfig();
         try
         {
-            return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), Options) ?? new AppConfig();
+            var config = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), Options) ?? new AppConfig();
+            while (config.Scenes.Count < AppConfig.SceneCount) config.Scenes.Add(null);
+            return config;
         }
         catch (JsonException)
         {

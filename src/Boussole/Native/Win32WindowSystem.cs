@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Media;
 using Boussole.Core;
 using static Boussole.Native.NativeMethods;
 
@@ -7,8 +8,19 @@ namespace Boussole.Native;
 
 public sealed record ScreenInfo(string Name, PixelRect Bounds, PixelRect WorkArea, bool Primary);
 
-public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : IWindowSystem
+public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : IDesktop
 {
+    public IReadOnlyList<ScreenInfo> AllScreens => Screens();
+
+    // Explicites : TitleOf et ProcessIdOf existent aussi en version statique.
+    string IDesktop.TitleOf(nint handle) => TitleOf(handle);
+    int IDesktop.ProcessIdOf(nint handle) => ProcessIdOf(handle);
+    bool IDesktop.IsShown(nint handle) => IsWindowVisible(handle);
+    ImageSource? IDesktop.IconOf(nint handle) => UI.WindowIcons.For(handle);
+    string IDesktop.AppNameOf(nint handle, string processName) => UI.AppNames.For(handle, processName);
+    ImageSource? IDesktop.IconOfFile(string? path) => UI.WindowIcons.ForFile(path);
+    string IDesktop.AppNameOfFile(string? path, string processName) => UI.AppNames.ForFile(path, processName);
+
     // Marge entre le bas du dernier écran et les fenêtres rangées.
     private const int ParkingGap = 200;
 
@@ -65,7 +77,8 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
         {
             GetWindowThreadProcessId(handle, out var processId);
             if (processId == Environment.ProcessId || !IsApplicationWindow(handle)) return true;
-            result.Add(new WindowInfo(handle, TitleOf(handle), processes.NameOf((int)processId), ClassOf(handle), (int)processId));
+            result.Add(new WindowInfo(handle, TitleOf(handle), processes.NameOf((int)processId), ClassOf(handle),
+                (int)processId, AppIdentity.OfWindow(handle)));
             return true;
         }, 0);
         return result;
@@ -249,6 +262,30 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
     public void Unminimize(nint handle)
     {
         if (!IsHungAppWindow(handle)) ShowWindow(handle, SW_RESTORE);
+    }
+
+    public void Minimize(nint handle)
+    {
+        if (!IsHungAppWindow(handle) && IsWindowVisible(handle) && !IsIconic(handle)) ShowWindow(handle, SW_SHOWMINNOACTIVE);
+    }
+
+    public AppLaunch? DescribeLaunch(nint handle, bool withPage)
+    {
+        var processId = ProcessIdOf(handle);
+        var processName = ProcessTree.Snapshot().NameOf(processId);
+        var windowId = AppIdentity.OfWindow(handle);
+
+        // Une application du Store se rouvre par son identifiant ; la fenêtre le porte quand un hôte l'affiche.
+        var package = AppIdentity.PackageOf(processId) ?? (windowId.Contains('!') ? windowId : null);
+        if (package is not null) return new AppLaunch { PackageId = package };
+        if (processName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) ||
+            AppIdentity.PathOf(processId) is not { } path) return null;
+
+        var launch = new AppLaunch { Path = path };
+        if (!WindowMatcher.Browsers.Contains(processName)) return launch;
+        launch = Browsers.Describe(launch, processName, windowId, AppIdentity.RelaunchOfWindow(handle),
+            AppIdentity.CommandLineOf(processId));
+        return withPage ? launch with { Url = Browsers.PageOf(handle, TimeSpan.FromSeconds(3)) } : launch;
     }
 
     public bool Park(nint handle)

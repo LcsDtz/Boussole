@@ -1,6 +1,9 @@
+using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using Boussole.Core;
 using Boussole.Native;
+using Boussole.Setup;
 using Boussole.UI;
 
 namespace Boussole;
@@ -25,7 +28,16 @@ public partial class App : Application
         _instance = new Mutex(false, @"Local\Boussole.Instance");
         if (!Acquire(_instance, e.Args.Contains("--replace") ? 10_000 : 0))
         {
-            MessageBox.Show("Boussole est déjà lancée : Ctrl+Alt+Fin affiche sa carte.", "Boussole");
+            MessageBox.Show(e.Args.Contains("--uninstall")
+                ? "Ferme d'abord Boussole, puis relance la désinstallation."
+                : "Boussole est déjà lancée : Ctrl+Alt+Fin affiche sa carte.", "Boussole");
+            Shutdown();
+            return;
+        }
+
+        if (e.Args.Contains("--uninstall"))
+        {
+            Uninstall();
             Shutdown();
             return;
         }
@@ -48,7 +60,25 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, _) => window.ReleaseWindows();
         SessionEnding += (_, _) => window.ReleaseWindows();
 
+        // Au démarrage de Windows, Boussole attend dans la barre des tâches.
+        var minimized = e.Args.Contains("--minimized");
+        if (minimized) window.WindowState = WindowState.Minimized;
         window.Show();
+        if (!minimized && !window.Welcomed) window.Dispatcher.BeginInvoke(window.ShowWelcome, DispatcherPriority.ApplicationIdle);
+    }
+
+    private static void Uninstall()
+    {
+        var places = InstallPlaces.Usual;
+        if (MessageBox.Show("Désinstaller Boussole ?", "Boussole", MessageBoxButton.YesNo, MessageBoxImage.Question)
+            != MessageBoxResult.Yes) return;
+        var forget = MessageBox.Show("Effacer aussi tes scènes et tes réglages ?", "Boussole",
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+        Installer.Unregister(places);
+        if (forget) File.Delete(ConfigStore.DefaultPath);
+        MessageBox.Show("Boussole est désinstallée.", "Boussole");
+        Installer.RemoveProgramAfterExit(places);
     }
 
     private static bool Acquire(Mutex mutex, int timeoutMs)

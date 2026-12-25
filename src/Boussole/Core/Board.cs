@@ -22,6 +22,8 @@ public sealed class Board
     private readonly HashSet<Guid> _blocked = [];
     // Après la croix d'une mini-fenêtre : les autres fenêtres déjà ouvertes, que la case ne doit pas accaparer.
     private readonly Dictionary<Guid, HashSet<nint>> _ignored = [];
+    // Applications en cours de lancement, avec les fenêtres qui existaient avant : la leur sera une nouvelle.
+    private readonly Dictionary<Guid, HashSet<nint>> _expected = [];
     private nint _lastForeground;
     private nint _lastFocused;
     private nint _focusAfterMove;
@@ -169,6 +171,8 @@ public sealed class Board
             ProcessName = window.ProcessName,
             ClassName = window.ClassName,
             Title = window.Title,
+            AppId = window.AppId,
+            Launch = windows.DescribeLaunch(handle, withPage: false),
         };
         RememberOriginal(entry, handle);
         config.Windows.Add(entry);
@@ -208,10 +212,11 @@ public sealed class Board
         config.Windows.Remove(entry);
         Forget(entry.Id);
         _handles.Remove(entry.Id);
+        _expected.Remove(entry.Id);
         Changed?.Invoke();
     }
 
-    /// <summary>Rend toutes les fenêtres comme avant et vide les cinq écrans.</summary>
+    /// <summary>Rend toutes les fenêtres comme avant et vide les cinq écrans. Les scènes enregistrées restent.</summary>
     public void Clear()
     {
         foreach (var entry in config.Windows) Release(entry);
@@ -220,9 +225,123 @@ public sealed class Board
         _settled.Clear();
         _shown.Clear();
         _blocked.Clear();
+        _expected.Clear();
+        config.ActiveScene = -1;
         Camera.JumpTo(Zone.Center);
         Changed?.Invoke();
     }
+
+    // ----- Scènes -----
+
+    /// <summary>Enregistre la disposition actuelle dans un des cinq emplacements.</summary>
+    public void SaveScene(int index, string name)
+    {
+        Capture();
+        var open = windows.ListWindows().ToDictionary(window => window.Handle);
+        foreach (var entry in config.Windows)
+        {
+            if (!open.TryGetValue(HandleOf(entry), out var window)) continue;
+            var launch = windows.DescribeLaunch(window.Handle, withPage: true) ?? entry.Launch;
+            // La page n'a pas pu être lue alors que rien n'a changé : on garde celle qu'on connaissait.
+            if (launch is { Url: null } && entry.Title == window.Title) launch = launch with { Url = entry.Launch?.Url };
+            entry.Title = window.Title;
+            entry.AppId = window.AppId;
+            entry.Launch = launch;
+        }
+
+        config.Scenes[index] = new Scene
+        {
+            Name = name,
+            Windows = config.Windows.Select(entry => entry.Copy()).ToList(),
+            LockCenter = config.LockCenter,
+            DisabledSides = [.. config.DisabledSides],
+        };
+        config.ActiveScene = index;
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Met en place une scène enregistrée. Les fenêtres qu'elle ne contient pas sont réduites et retrouveront leur
+    /// place d'origine. Rend les cases dont l'application n'est pas ouverte.
+    /// </summary>
+    public IReadOnlyList<WindowEntry> LoadScene(int index)
+    {
+        if (index < 0 || index >= config.Scenes.Count || config.Scenes[index] is not { } scene) return [];
+        Capture();
+        _expected.Clear();
+        _ignored.Clear();
+
+        var held = config.Windows.Where(entry => HandleOf(entry) is var handle && handle != 0 && windows.Exists(handle))
+            .ToDictionary(HandleOf);
+        var positioned = held.Where(pair => config.IsOpen(pair.Value.Zone)).Select(pair => pair.Key).ToHashSet();
+
+        // Les fenêtres ouvertes, plus celles qu'on tient mais qui sont cachées (zone de notification).
+        var open = windows.ListWindows().ToList();
+        var listed = open.Select(window => window.Handle).ToHashSet();
+        open.AddRange(held.Where(pair => !listed.Contains(pair.Key)).Select(pair => new WindowInfo(
+            pair.Key, pair.Value.Title, pair.Value.ProcessName, pair.Value.ClassName, 0, pair.Value.AppId)));
+
+        // Une fenêtre déjà en main reste celle de sa case, même si son titre a changé depuis (un autre onglet).
+        int ScoreOf(WindowEntry wanted, WindowInfo window) => held.TryGetValue(window.Handle, out var current)
+            ? Math.Max(WindowMatcher.Score(wanted, window), WindowMatcher.Score(wanted, window with { Title = current.Title }))
+            : WindowMatcher.Score(wanted, window);
+
+        var next = scene.Windows.Select(entry => entry.Copy()).ToList();
+        var matched = WindowMatcher.Match(next, open, score: ScoreOf)
+            .ToDictionary(pair => pair.Entry.Id, pair => pair.Window.Handle);
+
+        foreach (var (handle, entry) in held)
+        {
+            if (matched.ContainsValue(handle) || !positioned.Contains(handle)) continue;
+            // Réduite avant d'être rendue : elle ne repasse pas par l'écran.
+            windows.Minimize(handle);
+            GiveBack(entry);
+        }
+
+        config.Windows.Clear();
+        config.Windows.AddRange(next);
+        _handles.Clear();
+        _settled.Clear();
+        _shown.Clear();
+        _blocked.Clear();
+        config.LockCenter = scene.LockCenter;
+        config.DisabledSides = [.. scene.DisabledSides];
+        config.ActiveScene = index;
+        Camera.JumpTo(Zone.Center);
+
+        foreach (var entry in next)
+        {
+            if (!matched.TryGetValue(entry.Id, out var handle)) continue;
+            _handles[entry.Id] = handle;
+            if (held.TryGetValue(handle, out var current) && current.OriginalRect is not null)
+            {
+                entry.OriginalRect = current.OriginalRect;
+                entry.OriginalMaximized = current.OriginalMaximized;
+            }
+            else
+            {
+                windows.Recover(handle);
+                if (windows.IsMinimized(handle)) windows.Unminimize(handle);
+                RememberOriginal(entry, handle);
+            }
+
+            if (!config.IsOpen(entry.Zone))
+            {
+                // Côté coupé par cette scène : la fenêtre retrouve sa place et on n'y touche plus.
+                if (positioned.Contains(handle)) GiveBack(entry);
+            }
+            else if (windows.IsMinimized(handle)) windows.Unminimize(handle);
+        }
+
+        Settle();
+        return next.Where(entry => !_handles.ContainsKey(entry.Id) && config.IsOpen(entry.Zone)).ToList();
+    }
+
+    /// <summary>On va lancer l'application de cette case : seule une fenêtre apparue ensuite pourra la remplir.</summary>
+    public void Expect(WindowEntry entry) =>
+        _expected[entry.Id] = windows.ListWindows().Select(window => window.Handle).ToHashSet();
+
+    public void StopExpecting(WindowEntry entry) => _expected.Remove(entry.Id);
 
     /// <summary>Ferme l'application ; si elle l'est déjà, enlève sa case.</summary>
     public void Close(WindowEntry entry)
@@ -254,7 +373,8 @@ public sealed class Board
         var changed = false;
         foreach (var (id, handle) in _handles.ToList())
         {
-            if (windows.Exists(handle)) continue;
+            // Une application qu'on lance montre parfois un écran de démarrage, caché ensuite.
+            if (windows.Exists(handle) && (!_expected.ContainsKey(id) || windows.IsVisible(handle))) continue;
             _handles.Remove(id);
             Forget(id);
             changed = true;
@@ -266,13 +386,33 @@ public sealed class Board
         {
             var taken = _handles.Values.ToHashSet();
             var open = windows.ListWindows().Where(window => !taken.Contains(window.Handle)).ToList();
-            bool Allowed(WindowEntry entry, WindowInfo window) =>
-                !_ignored.TryGetValue(entry.Id, out var ignored) || !ignored.Contains(window.Handle);
-            foreach (var (entry, window) in WindowMatcher.Match(missing, open, Allowed))
+
+            // D'abord les applications qu'on vient de lancer : la nouvelle fenêtre est la leur, quel que soit son titre.
+            var matches = new List<(WindowEntry Entry, WindowInfo Window)>();
+            foreach (var entry in missing.Where(e => _expected.ContainsKey(e.Id)))
             {
+                var before = _expected[entry.Id];
+                var newest = open
+                    .Where(w => !before.Contains(w.Handle) && WindowMatcher.SameApp(entry, w) && matches.All(m => m.Window.Handle != w.Handle))
+                    .OrderByDescending(w => WindowMatcher.Score(entry, w))
+                    .FirstOrDefault();
+                if (newest is not null) matches.Add((entry, newest));
+            }
+
+            var used = matches.Select(m => m.Window.Handle).ToHashSet();
+            bool Allowed(WindowEntry entry, WindowInfo window) =>
+                !used.Contains(window.Handle) &&
+                (!_ignored.TryGetValue(entry.Id, out var ignored) || !ignored.Contains(window.Handle));
+            matches.AddRange(WindowMatcher.Match(missing.Where(e => !_expected.ContainsKey(e.Id)), open, Allowed));
+
+            foreach (var (entry, window) in matches)
+            {
+                var launched = _expected.ContainsKey(entry.Id);
                 _ignored.Remove(entry.Id);
                 windows.Recover(window.Handle);
                 _handles[entry.Id] = window.Handle;
+                if (window.AppId.Length > 0) entry.AppId = window.AppId;
+                entry.Launch ??= windows.DescribeLaunch(window.Handle, withPage: false);
                 if (!_interrupted || entry.OriginalRect is null) RememberOriginal(entry, window.Handle);
                 changed = true;
                 // Côté coupé : elle reste où elle est, sauf rangée hors écran par un arrêt brutal.
@@ -284,8 +424,14 @@ public sealed class Board
                 if (Camera.Moving) continue;
 
                 // Une application qu'on vient de lancer ne doit pas disparaître : on glisse vers son écran.
-                if ((ViewOf(entry) is null || Covered(entry)) && windows.Foreground == window.Handle) follow = entry;
-                else if (!windows.IsMinimized(window.Handle)) Present(entry);
+                // Sauf si c'est une scène qui l'ouvre : la vue reste où elle est.
+                if (!launched && (ViewOf(entry) is null || Covered(entry)) && windows.Foreground == window.Handle) follow = entry;
+                else if (!windows.IsMinimized(window.Handle))
+                {
+                    Present(entry);
+                    // Le clavier ne doit pas rester dans une fenêtre rangée.
+                    if (launched && ViewOf(entry) is null && windows.Foreground == window.Handle) FocusView(0);
+                }
             }
             KeepOverlayOnTop();
         }
@@ -304,6 +450,12 @@ public sealed class Board
         var previous = _lastForeground;
         _lastForeground = root;
         if (EntryFor(root) is not { } entry || !config.IsOpen(entry.Zone)) return;
+        if (_expected.ContainsKey(entry.Id) && ViewOf(entry) is null)
+        {
+            // Ouverte par une scène sur un autre écran : la vue ne la suit pas.
+            FocusView(0);
+            return;
+        }
         _lastFocused = root;
         if (Camera.Moving || _clock() < _quietUntil) return;
 

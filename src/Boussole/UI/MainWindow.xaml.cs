@@ -1,29 +1,32 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Security.Principal;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Boussole.Core;
 using Boussole.Native;
+using Boussole.Setup;
 using Microsoft.Win32;
 using static Boussole.Native.NativeMethods;
 
 namespace Boussole.UI;
 
-/// <summary>La fenêtre de la carte, et le chef d'orchestre : raccourcis, défilement, souris, sauvegarde.</summary>
+/// <summary>La fenêtre de la carte, et le chef d'orchestre : raccourcis, défilement, scènes, sauvegarde.</summary>
 public partial class MainWindow : Window
 {
     private readonly string _configPath;
     private readonly AppConfig _config;
-    private readonly Win32WindowSystem _windows;
+    private readonly IDesktop _windows;
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private readonly DispatcherTimer _edgeTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly DispatcherTimer _motionTimer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(10) };
+    private readonly DispatcherTimer _launchTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly Stopwatch _motionClock = new();
     private readonly EdgeDetector _edges = new();
     private readonly HudWindow _hud = new();
+    private readonly SceneBar _scenes = new();
     private HotkeyManager? _hotkeys;
     private ForegroundWatcher? _watcher;
     private nint _handle;
@@ -31,25 +34,48 @@ public partial class MainWindow : Window
     private int _heldKey;
     private Direction? _heldEdge;
     private bool _released;
+    private bool _asking;
 
     internal Board Board { get; }
     internal MapEditor Editor { get; }
+    internal LaunchQueue Launches { get; }
 
-    public MainWindow(string configPath)
+    /// <summary>Comment poser une question, demander un nom et lancer une application : remplacés dans les tests.</summary>
+    internal Func<Question, bool> Ask { get; set; }
+    internal Func<string, string, string?> AskName { get; set; }
+    internal Func<AppLaunch, bool> Start { get; set; } = AppLauncher.Start;
+
+    internal bool Welcomed => _config.Welcomed;
+
+    public MainWindow(string configPath) : this(configPath, null) { }
+
+    internal MainWindow(string configPath, IDesktop? desktop)
     {
-        InitializeComponent();
         _configPath = configPath;
         _config = ConfigStore.Load(configPath);
-        _windows = new Win32WindowSystem(() => _config.ScreenName);
-        Board = new Board(_windows, _config);
-        Editor = new MapEditor(Board, Surface, Map, Overlay, new AudioMixer(), ScreenAspect());
+        _windows = desktop ?? new Win32WindowSystem(() => _config.ScreenName);
+        ThemeManager.Apply(_config.Appearance);
+        InitializeComponent();
+        ThemeManager.Dress(this);
 
+        Ask = question => Dialogs.Ask(this, question);
+        AskName = (title, initial) => Dialogs.Name(this, title, initial);
+        Board = new Board(_windows, _config);
+        Editor = new MapEditor(_windows, Board, Surface, Map, Overlay, new AudioMixer(), ScreenAspect());
+        Launches = new LaunchQueue(Board, launch => Start(launch));
+
+        Logo.Source = new DrawingImage(AppIcon.Draw(detailed: true));
+        Decorate();
+        ScenesHost.Children.Add(_scenes);
         WireEditor();
+        WireScenes();
         BuildSettings();
+        _scenes.Refresh(_config);
         Board.Changed += OnBoardChanged;
         _refreshTimer.Tick += (_, _) => OnRefreshTick();
         _edgeTimer.Tick += (_, _) => OnEdgeTick();
         _motionTimer.Tick += (_, _) => OnMotionTick();
+        _launchTimer.Tick += (_, _) => OnLaunchTick();
         Loaded += OnLoaded;
     }
 
@@ -61,9 +87,12 @@ public partial class MainWindow : Window
         _refreshTimer.Stop();
         _edgeTimer.Stop();
         _motionTimer.Stop();
+        _launchTimer.Stop();
+        Launches.Cancel();
         _watcher?.Dispose();
         _hotkeys?.Dispose();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
         Board.RestoreAll();
         Save();
     }
@@ -72,6 +101,8 @@ public partial class MainWindow : Window
     {
         base.OnSourceInitialized(e);
         _handle = new WindowInteropHelper(this).Handle;
+        // Sur un faux bureau, on ne touche à rien du vrai.
+        if (_windows is not Win32WindowSystem) return;
         _hotkeys = new HotkeyManager(_handle);
         _hotkeys.Pressed += OnHotkey;
         ApplyShortcuts();
@@ -89,13 +120,17 @@ public partial class MainWindow : Window
         // Écrit tout de suite : si Boussole était tuée, le prochain lancement le saurait.
         Save();
         Board.Refresh();
-        _watcher = new ForegroundWatcher(OnActivated);
-        SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
-        _refreshTimer.Start();
-        _edgeTimer.IsEnabled = _config.EdgeNavigation;
+        if (_windows is Win32WindowSystem)
+        {
+            _watcher = new ForegroundWatcher(OnActivated);
+            SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+            SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
+            _refreshTimer.Start();
+            _edgeTimer.IsEnabled = _config.EdgeNavigation;
+        }
         Editor.SetNeighbours(Neighbours());
         Editor.Rebuild();
-        ShowMap();
+        if (WindowState != WindowState.Minimized) ShowMap();
     }
 
     private void OnDisplayChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(() =>
@@ -107,12 +142,18 @@ public partial class MainWindow : Window
         Editor.Rebuild();
     });
 
+    // Windows passe en sombre ou en clair : on suit, si l'utilisateur n'a rien imposé.
+    private void OnPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.General && _config.Appearance == Appearance.Auto)
+            Dispatcher.BeginInvoke(() => ThemeManager.Apply(_config.Appearance));
+    }
+
     // Les côtés de l'écran du plan derrière lesquels se trouve un autre écran.
     private IReadOnlyCollection<Zone> Neighbours()
     {
         var plan = _windows.Screen;
-        return ZoneMap.Neighbours(plan.Bounds,
-            Win32WindowSystem.Screens().Where(s => s.Name != plan.Name).Select(s => s.Bounds));
+        return ZoneMap.Neighbours(plan.Bounds, _windows.AllScreens.Where(s => s.Name != plan.Name).Select(s => s.Bounds));
     }
 
     private void OnActivated(nint window)
@@ -126,6 +167,7 @@ public partial class MainWindow : Window
 
     private void OnHotkey(ShortcutAction action)
     {
+        if (_asking) return;
         switch (action)
         {
             case ShortcutAction.Up: Scroll(Direction.Up, action); break;
@@ -139,6 +181,7 @@ public partial class MainWindow : Window
             case ShortcutAction.Home: GoTo(Zone.Center); break;
             case ShortcutAction.Map: ToggleMap(); break;
             case ShortcutAction.Lock: ToggleLock(); break;
+            case >= ShortcutAction.Scene1 and <= ShortcutAction.Scene5: LoadScene(action - ShortcutAction.Scene1); break;
         }
     }
 
@@ -165,7 +208,11 @@ public partial class MainWindow : Window
         if (WindowState == WindowState.Minimized) Flash();
     }
 
-    private void Flash() => _hud.Flash(Board.Camera, _config, _windows.WorkArea);
+    private void Flash(string? message = null)
+    {
+        // Sur un faux bureau, rien ne doit s'afficher sur le vrai écran.
+        if (_windows is Win32WindowSystem) _hud.Flash(Board.Camera, _config, _windows.WorkArea, message);
+    }
 
     private void GoTo(Zone zone, nint focus = 0)
     {
@@ -220,9 +267,153 @@ public partial class MainWindow : Window
     // Bouton gauche ou droit enfoncé : on est en train de faire glisser quelque chose.
     private static bool MouseButtonDown => GetAsyncKeyState(0x01) < 0 || GetAsyncKeyState(0x02) < 0;
 
+    // ----- Scènes -----
+
+    private void WireScenes()
+    {
+        _scenes.LoadRequested += LoadScene;
+        _scenes.SaveRequested += SaveScene;
+        _scenes.RenameRequested += RenameScene;
+        _scenes.DeleteRequested += DeleteScene;
+        BannerButton.Click += (_, _) =>
+        {
+            Launches.Cancel();
+            _launchTimer.Stop();
+            Banner.Visibility = Visibility.Collapsed;
+        };
+    }
+
+    internal void LoadScene(int index)
+    {
+        if (_config.Scenes[index] is not { } scene)
+        {
+            Flash($"Scène {index + 1} vide");
+            return;
+        }
+
+        Launches.Cancel();
+        _launchTimer.Stop();
+        Banner.Visibility = Visibility.Collapsed;
+        Editor.Sound.Close();
+        _motionTimer.Stop();
+        _heldKey = 0;
+        HideMap();
+        var missing = Board.LoadScene(index);
+        Flash(scene.Name);
+        if (missing.Count > 0) OfferToOpen(scene, missing);
+    }
+
+    private void OfferToOpen(Scene scene, IReadOnlyList<WindowEntry> missing)
+    {
+        var openable = missing.Where(entry => entry.Launch is not null).ToList();
+        if (openable.Count == 0) return;
+        var lines = openable.Select(Line).ToList();
+        var message = openable.Count == 1
+            ? $"La scène « {scene.Name} » utilise une application qui n'est pas ouverte."
+            : $"La scène « {scene.Name} » utilise {openable.Count} applications qui ne sont pas ouvertes.";
+
+        if (!Question(new Question("Ouvrir les applications ?", message, "Oui, les ouvrir", "Non", lines))) return;
+        Launches.Start(openable);
+        ShowProgress();
+        _launchTimer.Start();
+    }
+
+    private AppLine Line(WindowEntry entry)
+    {
+        var launch = entry.Launch!;
+        var icon = _windows.IconOfFile(launch.Path);
+        var app = _windows.AppNameOfFile(launch.Path, entry.ProcessName);
+        var name = app;
+        if (launch.ProfileName is { Length: > 0 } profile) name += $", profil « {profile} »";
+        return new AppLine(icon, name, launch.Url ?? AppNames.ShortTitle(entry.Title, app));
+    }
+
+    private void OnLaunchTick()
+    {
+        if (_motionTimer.IsEnabled) return;
+        Launches.Tick();
+        if (Launches.Busy)
+        {
+            ShowProgress();
+            return;
+        }
+
+        _launchTimer.Stop();
+        Banner.Visibility = Visibility.Collapsed;
+        if (Launches.Failed.Count == 0) return;
+        var lines = Launches.Failed.Select(Line).ToList();
+        Question(new Question("Certaines applications ne se sont pas ouvertes",
+            "Ouvre-les toi-même : elles iront à leur place dès qu'elles apparaîtront.", "D'accord", null, lines));
+    }
+
+    private void ShowProgress()
+    {
+        var names = Launches.Waiting.Select(entry => _windows.AppNameOfFile(entry.Launch!.Path, entry.ProcessName)).Distinct().ToList();
+        var text = names.Count == 0 ? "Mise en place…" : $"Ouverture de {string.Join(", ", names)}…";
+        BannerText.Text = text;
+        Banner.Visibility = Visibility.Visible;
+        if (WindowState == WindowState.Minimized) Flash(text);
+    }
+
+    // Pendant qu'une question est posée, les raccourcis n'agissent pas.
+    private bool Question(Question question)
+    {
+        _asking = true;
+        try
+        {
+            return Ask(question);
+        }
+        finally
+        {
+            _asking = false;
+        }
+    }
+
+    internal void SaveScene(int index)
+    {
+        if (!MouseButtonDown) Board.Capture();
+        if (_config.Windows.Count == 0)
+        {
+            Question(new Question("Rien à enregistrer", "Ajoute d'abord des fenêtres sur la carte, puis enregistre la scène.", "D'accord", null));
+            return;
+        }
+
+        string? name;
+        if (_config.Scenes[index] is { } existing)
+        {
+            if (!Question(new Question("Remplacer la scène ?",
+                    $"« {existing.Name} » sera remplacée par la disposition actuelle.", "Remplacer"))) return;
+            name = existing.Name;
+        }
+        else name = AskName("Nom de la scène", $"Scène {index + 1}");
+
+        if (name is null) return;
+        Board.SaveScene(index, name);
+        ShowMap();
+    }
+
+    private void RenameScene(int index)
+    {
+        if (_config.Scenes[index] is not { } scene || AskName("Renommer la scène", scene.Name) is not { } name) return;
+        scene.Name = name;
+        Save();
+        _scenes.Refresh(_config);
+    }
+
+    private void DeleteScene(int index)
+    {
+        if (_config.Scenes[index] is not { } scene ||
+            !Question(new Question("Vider la scène ?",
+                $"« {scene.Name} » sera oubliée. Tes fenêtres ne bougent pas.", "Vider"))) return;
+        _config.Scenes[index] = null;
+        if (_config.ActiveScene == index) _config.ActiveScene = -1;
+        Save();
+        _scenes.Refresh(_config);
+    }
+
     // ----- Carte -----
 
-    private void ShowMap()
+    internal void ShowMap()
     {
         WindowState = WindowState.Normal;
         _windows.Raise(_handle);
@@ -252,7 +443,7 @@ public partial class MainWindow : Window
         else if (!MouseButtonDown) Board.Capture();
         if (WindowState != WindowState.Minimized) Editor.UpdateStates();
 
-        ElevateButton.Visibility = !IsElevated && _config.Windows.Any(Board.IsBlocked)
+        ElevateButton.Visibility = !AppLauncher.IsElevated && _config.Windows.Any(Board.IsBlocked)
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -276,6 +467,19 @@ public partial class MainWindow : Window
     private void BuildSettings()
     {
         ShortcutsButton.Click += (_, _) => EditShortcuts();
+        HelpButton.Click += (_, _) => ShowWelcome();
+        InstallButton.Click += (_, _) => ShowWelcome();
+        RefreshInstallButton();
+
+        foreach (var label in new[] { "comme Windows", "claire", "sombre" }) AppearanceBox.Items.Add($"Apparence : {label}");
+        System.Windows.Automation.AutomationProperties.SetName(AppearanceBox, "Apparence");
+        AppearanceBox.SelectedIndex = (int)_config.Appearance;
+        AppearanceBox.SelectionChanged += (_, _) =>
+        {
+            _config.Appearance = (Appearance)AppearanceBox.SelectedIndex;
+            ThemeManager.Apply(_config.Appearance);
+            Save();
+        };
 
         double[] steps = [0.25, 0.5, 1];
         string[] labels = ["un quart d'écran", "un demi-écran", "un écran entier"];
@@ -312,6 +516,36 @@ public partial class MainWindow : Window
         ElevateButton.Click += (_, _) => RestartElevated();
     }
 
+    // Les fleurs autour de la carte : un rameau en haut, des lys dans les coins du bas, quelques pétales.
+    private void Decorate()
+    {
+        var branch = Flowers.Branch();
+        branch.Opacity = 0.9;
+        branch.RenderTransform = new ScaleTransform(0.56, 0.56);
+        Flowers.Add(Decor, branch, 232, 2);
+
+        foreach (var (x, fromBottom, size, turn) in new[]
+                 {
+                     (14.0, 30.0, 128.0, 10.0), (92.0, 12.0, 78.0, 45.0), (1304.0, 30.0, 120.0, -14.0), (1228.0, 8.0, 70.0, 30.0),
+                 })
+        {
+            var lily = Flowers.Lily(size, turn);
+            lily.Opacity = 0.85;
+            Canvas.SetLeft(lily, x);
+            Canvas.SetBottom(lily, fromBottom);
+            Decor.Children.Add(lily);
+        }
+
+        foreach (var (x, y, size, turn) in new[]
+                 {
+                     // Dans les vides entre les cartes, jamais sur du texte.
+                     (470.0, 34.0, 16.0, 40.0), (548.0, 52.0, 12.0, -70.0), (640.0, 26.0, 14.0, 130.0),
+                     (262.0, 402.0, 14.0, 200.0), (398.0, 384.0, 11.0, 75.0), (1232.0, 392.0, 13.0, -30.0),
+                     (330.0, 952.0, 14.0, 110.0), (1010.0, 964.0, 16.0, 250.0),
+                 })
+            Flowers.Add(Decor, Flowers.Loose(size, turn), x, y);
+    }
+
     private double ScreenAspect()
     {
         var area = _windows.WorkArea;
@@ -320,7 +554,7 @@ public partial class MainWindow : Window
 
     private void FillScreens()
     {
-        var screens = Win32WindowSystem.Screens();
+        var screens = _windows.AllScreens;
         var selected = _windows.Screen.Name;
         ScreenBox.Items.Clear();
         for (var i = 0; i < screens.Count; i++)
@@ -328,7 +562,7 @@ public partial class MainWindow : Window
             var screen = screens[i];
             var item = new ComboBoxItem
             {
-                Content = $"Écran {i + 1} · {screen.Bounds.Width}×{screen.Bounds.Height}{(screen.Primary ? " (principal)" : "")}",
+                Content = $"Écran {i + 1} : {screen.Bounds.Width}×{screen.Bounds.Height}{(screen.Primary ? " (principal)" : "")}",
                 Tag = screen.Name,
             };
             ScreenBox.Items.Add(item);
@@ -336,7 +570,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ApplyShortcuts()
+    internal void ApplyShortcuts()
     {
         Func<ShortcutAction, Shortcut> of = _config.ShortcutFor;
         HelpText.Text =
@@ -344,8 +578,7 @@ public partial class MainWindow : Window
             $"{ShortcutText.Directions(of, ShortcutAction.JumpUp)} : un écran entier d'un coup.\n" +
             $"{ShortcutText.Of(of(ShortcutAction.Home))} : revenir au milieu.\n" +
             $"{ShortcutText.Of(of(ShortcutAction.Lock))} : verrouiller ou libérer le milieu.\n" +
-            $"{ShortcutText.Of(of(ShortcutAction.Map))} : afficher ou cacher cette carte.\n\n" +
-            "Déplacer une fenêtre à la souris met la carte à jour. Fermer Boussole remet tout à l'écran.";
+            $"{ShortcutText.Of(of(ShortcutAction.Map))} : afficher ou cacher cette carte.";
 
         var taken = _hotkeys?.Register(of) ?? [];
         WarningText.Text = taken.Count == 0
@@ -359,17 +592,26 @@ public partial class MainWindow : Window
     {
         // Relâchés le temps du choix : sinon la combinaison tapée lancerait son action au lieu d'arriver ici.
         _hotkeys?.Unregister();
-        new ShortcutsWindow(_config) { Owner = this }.ShowDialog();
+        Dialogs.Show(new ShortcutsWindow(_config), this);
         ApplyShortcuts();
+        _scenes.Refresh(_config);
         Save();
     }
 
     private void AddWindow(Zone zone)
     {
         var open = _windows.ListWindows().Where(w => Board.EntryFor(w.Handle) is null).ToList();
-        var picker = new PickerWindow(open, ZoneMap.Label(zone)) { Owner = this };
-        if (picker.ShowDialog() != true || picker.Selected is not { } window) return;
-        Change(() => Board.Add(window, zone));
+        var candidates = open.Select(window =>
+        {
+            var app = _windows.AppNameOf(window.Handle, window.ProcessName);
+            if (WindowMatcher.Browsers.Contains(window.ProcessName) &&
+                _windows.DescribeLaunch(window.Handle, withPage: false)?.ProfileName is { Length: > 0 } profile)
+                app += $", profil « {profile} »";
+            return new Candidate(window, _windows.IconOf(window.Handle), app);
+        }).ToList();
+        var picker = new PickerWindow(candidates, ZoneMap.Label(zone));
+        if (!Dialogs.Show(picker, this) || picker.Selected is not { } chosen) return;
+        Change(() => Board.Add(chosen, zone));
     }
 
     // Les fenêtres replacées passent devant la carte : on la ramène pour continuer à régler.
@@ -382,33 +624,73 @@ public partial class MainWindow : Window
     private void ConfirmClear()
     {
         if (_config.Windows.Count == 0) return;
-        var answer = MessageBox.Show(this,
-            "Remettre toutes les fenêtres comme avant et vider les cinq écrans ?\n\nLes applications restent ouvertes.",
-            "Boussole", MessageBoxButton.YesNo, MessageBoxImage.Question);
-        if (answer == MessageBoxResult.Yes) ClearAll();
+        if (Question(new Question("Tout remettre comme avant ?",
+                "Les fenêtres reprennent leur place et les cinq écrans sont vidés. Les applications restent ouvertes.",
+                "Remettre comme avant"))) ClearAll();
     }
 
     internal void ClearAll()
     {
         _motionTimer.Stop();
+        _launchTimer.Stop();
+        Launches.Cancel();
+        Banner.Visibility = Visibility.Collapsed;
         _heldKey = 0;
         Editor.Sound.Close();
         Change(Board.Clear);
     }
 
-    private void OnBoardChanged()
+    // ----- Présentation et installation -----
+
+    private static InstallOffer Offer()
     {
-        Save();
-        // Différé : la mini-fenêtre qui a provoqué le changement est peut-être encore en train de traiter son clic.
-        Dispatcher.BeginInvoke(Editor.Rebuild);
+        var places = InstallPlaces.Usual;
+        if (!Installer.CanInstall || Installer.IsInstalledCopy(places, Environment.ProcessPath)) return InstallOffer.None;
+        return Installer.Exists(places) ? InstallOffer.Update : InstallOffer.Install;
     }
 
-    private static bool IsElevated =>
-        new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
-
-    private void RestartElevated()
+    private void RefreshInstallButton()
     {
-        var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
+        var offer = Offer();
+        InstallButton.Visibility = offer == InstallOffer.None ? Visibility.Collapsed : Visibility.Visible;
+        InstallButton.Content = offer == InstallOffer.Update ? "Mettre à jour" : "Installer sur ce PC";
+    }
+
+    internal void ShowWelcome()
+    {
+        var welcome = new WelcomeWindow(_config.ShortcutFor, Offer());
+        Dialogs.Show(welcome, this);
+        _config.Welcomed = true;
+        Save();
+        if (welcome.InstallRequested) Install(welcome.DesktopShortcut, welcome.StartWithWindows);
+    }
+
+    private void Install(bool desktop, bool startWithWindows)
+    {
+        var places = InstallPlaces.Usual;
+        try
+        {
+            var version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+            Installer.Install(places, Environment.ProcessPath!, desktop, startWithWindows, version);
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException or
+                                      System.Runtime.InteropServices.COMException)
+        {
+            Question(new Question("Installation impossible",
+                $"{e.Message}\n\nSi Boussole est déjà installée, ferme-la puis recommence.", "D'accord", null));
+            return;
+        }
+
+        // La copie installée prend le relais, avec les mêmes réglages.
+        Restart(places.Program, runAs: false);
+    }
+
+    private void RestartElevated() => Restart(Environment.ProcessPath!, runAs: true);
+
+    private void Restart(string program, bool runAs)
+    {
+        var start = new ProcessStartInfo(program) { UseShellExecute = true };
+        if (runAs) start.Verb = "runas";
         start.ArgumentList.Add("--config");
         start.ArgumentList.Add(_configPath);
         start.ArgumentList.Add("--replace");
@@ -421,6 +703,17 @@ public partial class MainWindow : Window
             return; // demande d'autorisation refusée : on continue comme avant
         }
         Close();
+    }
+
+    private void OnBoardChanged()
+    {
+        Save();
+        // Différé : la mini-fenêtre qui a provoqué le changement est peut-être encore en train de traiter son clic.
+        Dispatcher.BeginInvoke(() =>
+        {
+            Editor.Rebuild();
+            _scenes.Refresh(_config);
+        });
     }
 
     private void Save() => ConfigStore.Save(_configPath, _config);

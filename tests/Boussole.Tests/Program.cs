@@ -26,6 +26,9 @@ internal static class Program
         }
 
         UnitTests.Run();
+        SceneTests.Run();
+        // Ouvre un Chrome jetable à deux profils (environ une minute).
+        if (args.Contains("--chrome")) ChromeTests.Run();
         if (args.Contains("--windows"))
         {
             IntegrationTests.Run();

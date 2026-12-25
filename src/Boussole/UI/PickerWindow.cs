@@ -1,8 +1,12 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Boussole.Core;
 
 namespace Boussole.UI;
+
+/// <summary>Une fenêtre ouverte, telle qu'on la propose à l'ajout.</summary>
+internal sealed record Candidate(WindowInfo Window, ImageSource? Icon, string App);
 
 /// <summary>Choix d'une fenêtre ouverte à ajouter à une zone.</summary>
 internal sealed class PickerWindow : Window
@@ -11,38 +15,42 @@ internal sealed class PickerWindow : Window
 
     public WindowInfo? Selected => (_list.SelectedItem as ListBoxItem)?.Tag as WindowInfo;
 
-    public PickerWindow(IReadOnlyList<WindowInfo> windows, string zoneName)
+    public PickerWindow(IReadOnlyList<Candidate> candidates, string zoneName)
     {
+        ThemeManager.Dress(this);
         Title = $"Ajouter dans la zone « {zoneName} »";
         Width = 560;
-        Height = 460;
+        Height = 500;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
 
-        foreach (var window in windows.OrderBy(w => w.ProcessName, StringComparer.OrdinalIgnoreCase))
+        foreach (var (window, icon, app) in candidates.OrderBy(c => c.App, StringComparer.CurrentCultureIgnoreCase))
         {
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 3, 2, 3) };
-            line.Children.Add(new Image
-            {
-                Source = WindowIcons.For(window.Handle),
-                Width = 16,
-                Height = 16,
-                Margin = new Thickness(0, 0, 8, 0),
-            });
-            line.Children.Add(new TextBlock { Text = $"{window.Title}  —  {window.ProcessName}" });
+            var line = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            var picture = new Image { Source = icon, Width = 20, Height = 20, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(picture, Dock.Left);
+            line.Children.Add(picture);
+            var texts = new StackPanel();
+            texts.Children.Add(new TextBlock { Text = window.Title, TextTrimming = TextTrimming.CharacterEllipsis });
+            var detail = new TextBlock { Text = app, FontSize = 11 };
+            detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            texts.Children.Add(detail);
+            line.Children.Add(texts);
+
             var item = new ListBoxItem { Content = line, Tag = window };
+            System.Windows.Automation.AutomationProperties.SetName(item, $"{window.Title}  —  {app}");
             item.MouseDoubleClick += (_, _) => DialogResult = true;
             _list.Items.Add(item);
         }
 
-        var ok = new Button { Content = "Ajouter", IsDefault = true, Width = 90, Padding = new Thickness(0, 3, 0, 3), Margin = new Thickness(0, 0, 8, 0) };
+        var ok = Dialogs.Primary("Ajouter");
         ok.Click += (_, _) =>
         {
             if (Selected is not null) DialogResult = true;
         };
-        var cancel = new Button { Content = "Annuler", IsCancel = true, Width = 90, Padding = new Thickness(0, 3, 0, 3) };
+        var cancel = new Button { Content = "Annuler", IsCancel = true, MinWidth = 96, Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(10, 0, 0, 0) };
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         buttons.Children.Add(ok);
         buttons.Children.Add(cancel);
 
@@ -50,10 +58,10 @@ internal sealed class PickerWindow : Window
         {
             Text = "Un onglet de navigateur doit d'abord être détaché dans sa propre fenêtre.",
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8),
+            Margin = new Thickness(0, 0, 0, 10),
         };
 
-        var content = new DockPanel { Margin = new Thickness(12) };
+        var content = new DockPanel { Margin = new Thickness(16) };
         DockPanel.SetDock(hint, Dock.Top);
         DockPanel.SetDock(buttons, Dock.Bottom);
         content.Children.Add(hint);

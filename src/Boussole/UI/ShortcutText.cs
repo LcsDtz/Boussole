@@ -20,6 +20,7 @@ internal static class ShortcutText
         ShortcutAction.JumpRight => "Un écran entier vers la droite",
         ShortcutAction.Home => "Revenir au milieu",
         ShortcutAction.Map => "Afficher ou cacher la carte",
+        >= ShortcutAction.Scene1 and <= ShortcutAction.Scene5 => $"Charger la scène {action - ShortcutAction.Scene1 + 1}",
         _ => "Verrouiller ou libérer le milieu",
     };
 

@@ -7,11 +7,15 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.0</Version>
+    <ApplicationIcon>Assets\boussole.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>Boussole</Product>
+    <Description>Range tes fenêtres sur cinq écrans et passe de l'un à l'autre.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Boussole.Tests" />
+    <InternalsVisibleTo Include="Atelier" />
   </ItemGroup>
 
 </Project>

@@ -13,6 +13,9 @@ internal sealed class FakeWindows : IWindowSystem
         public PixelRect Bounds;
         public bool Minimized, Maximized, Refuses;
         public bool Visible = true;
+        public string AppId = "";
+        public AppLaunch? Launch;
+        public string? Url;
     }
 
     private static readonly PixelRect Screen = new(0, 0, 2000, 1040);
@@ -44,7 +47,17 @@ internal sealed class FakeWindows : IWindowSystem
 
     public bool IsUnderPointer(nint handle) => Pointer == handle;
 
-    public WindowInfo Info(Window w) => new(w.Handle, w.Title, w.Process, "Classe", (int)w.Handle);
+    public WindowInfo Info(Window w) => new(w.Handle, w.Title, w.Process, "Classe", (int)w.Handle, w.AppId);
+
+    public void Minimize(nint handle) => All[handle].Minimized = true;
+
+    public AppLaunch? DescribeLaunch(nint handle, bool withPage)
+    {
+        var w = All[handle];
+        return w.Launch is { } launch ? launch with { Url = withPage ? w.Url : null } : null;
+    }
+
+    public void Remove(Window w) => All.Remove(w.Handle);
 
     public IReadOnlyList<WindowInfo> ListWindows() => All.Values.Where(w => w.Visible).Select(Info).ToList();
     public bool IsOnScreen(PixelRect r) => Screen.ContainsPoint(r.X + r.Width / 2, r.Y + r.Height / 2);

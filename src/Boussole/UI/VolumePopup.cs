@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Media;
 using Boussole.Core;
 using Boussole.Native;
@@ -12,10 +13,10 @@ internal sealed class VolumePopup
 {
     private readonly Popup _popup = new() { StaysOpen = false, AllowsTransparency = true, Placement = PlacementMode.Bottom };
     private readonly TextBlock _name = new() { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _status = new() { FontSize = 11, Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _status = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap };
     private bool _updating;
 
-    public ToggleButton Mute { get; } = new() { Width = 30, Height = 26, FontFamily = new FontFamily("Segoe MDL2 Assets") };
+    public ToggleButton Mute { get; } = new() { Width = 30, Height = 26, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets") };
     public Slider Volume { get; } = new() { Minimum = 0, Maximum = 100, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
 
     /// <summary>La fenêtre dont on règle le son, tant que le volet est ouvert.</summary>
@@ -28,6 +29,7 @@ internal sealed class VolumePopup
     {
         System.Windows.Automation.AutomationProperties.SetName(Volume, "Volume");
         System.Windows.Automation.AutomationProperties.SetName(Mute, "Couper le son");
+        _status.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
 
         // Checked et Unchecked plutôt que Click : les outils d'accessibilité basculent le bouton sans cliquer.
         RoutedEventHandler muteChanged = (_, _) =>
@@ -50,15 +52,18 @@ internal sealed class VolumePopup
         content.Children.Add(_name);
         content.Children.Add(controls);
         content.Children.Add(_status);
-        _popup.Child = new Border
+        var frame = new Border
         {
-            Background = Brushes.White,
-            BorderBrush = Brushes.Black,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12),
             Child = content,
         };
+        frame.SetResourceReference(Border.BackgroundProperty, "Surface");
+        frame.SetResourceReference(Border.BorderBrushProperty, "Primary");
+        // Le volet n'hérite de rien : on lui redonne la couleur du texte.
+        frame.SetResourceReference(TextElement.ForegroundProperty, "Text");
+        _popup.Child = frame;
         _popup.Closed += (_, _) => Entry = null;
     }
 
