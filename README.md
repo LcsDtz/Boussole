@@ -3,6 +3,10 @@
 Un bureau plus grand que ton écran. Boussole range tes fenêtres sur cinq écrans disposés en croix : ton écran est
 une vue sur ce plan, que tu fais glisser au clavier ou à la souris.
 
+### [⬇ Télécharger Boussole pour Windows](https://github.com/LcsDtz/boussole/releases/latest/download/Boussole.exe)
+
+Un seul fichier d'environ 62 Mo, pour Windows 10 ou 11. [Comment l'installer](#installer).
+
 ![Démonstration de Boussole](docs/demo.gif)
 
 La démonstration ne montre rien d'un vrai PC : la carte, le défilement et les questions sont ceux de Boussole, le
@@ -12,11 +16,13 @@ bureau et les applications sont inventés.
 
 Il faut Windows 10 ou 11 (64 bits), et rien d'autre. Seul Windows 11 a été essayé.
 
-1. Double-clique sur `Boussole.exe` ([comment l'obtenir](#fabriquer-boussoleexe)).
-2. Une présentation s'ouvre. Choisis **Installer** (menu Démarrer, icône sur le Bureau et démarrage avec Windows au
+1. [Télécharge `Boussole.exe`](https://github.com/LcsDtz/boussole/releases/latest/download/Boussole.exe). Si le
+   navigateur le met de côté comme « pas couramment téléchargé », ouvre le menu **⋯** à côté du fichier, puis
+   **Conserver**.
+2. Double-clique sur le fichier téléchargé. Si Windows affiche « Windows a protégé votre ordinateur », c'est que le
+   programme n'est pas signé : **Informations complémentaires**, puis **Exécuter quand même**.
+3. Une présentation s'ouvre. Choisis **Installer** (menu Démarrer, icône sur le Bureau et démarrage avec Windows au
    choix) ou **Utiliser sans installer**. Aucun droit d'administrateur n'est demandé.
-3. Si Windows affiche « Windows a protégé votre ordinateur », c'est que le programme n'est pas signé :
-   **Informations complémentaires**, puis **Exécuter quand même**.
 
 Pour mettre à jour : ferme Boussole, lance le nouveau `Boussole.exe` et clique sur **Mettre à jour**.
 Pour désinstaller : Paramètres de Windows > Applications > Applications installées > Boussole. Tes scènes sont
