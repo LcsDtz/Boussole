@@ -24,7 +24,13 @@ Il faut Windows 10 ou 11 (64 bits), et rien d'autre. Seul Windows 11 a été ess
 3. Une présentation s'ouvre. Choisis **Installer** (menu Démarrer, icône sur le Bureau et démarrage avec Windows au
    choix) ou **Utiliser sans installer**. Aucun droit d'administrateur n'est demandé.
 
-Pour mettre à jour : ferme Boussole, lance le nouveau `Boussole.exe` et clique sur **Mettre à jour**.
+Pour mettre à jour, à partir de la version 1.1 : quand une nouvelle version existe, un bouton **Mise à jour** apparaît
+en haut de la carte. Boussole la télécharge, vérifie le fichier, se remplace et se relance. Depuis la version 1.0,
+télécharge une fois le nouveau `Boussole.exe`, lance-le et clique sur **Mettre à jour**.
+
+Au démarrage, Boussole demande à GitHub le numéro de la dernière version, sans rien envoyer sur toi ni sur ton PC. La
+case **Chercher les mises à jour au démarrage** le désactive.
+
 Pour désinstaller : Paramètres de Windows > Applications > Applications installées > Boussole. Tes scènes sont
 gardées, sauf si tu demandes à les effacer.
 
@@ -56,9 +62,9 @@ Chacun se change avec **Modifier les raccourcis…**.
 |---|---|
 | glisser | la déplacer, même d'un écran à l'autre |
 | tirer un bord ou un coin | la redimensionner |
-| bouton son, en haut à gauche | régler le volume |
-| croix, en haut à droite | fermer l'application |
-| double-clic | aller la voir |
+| bouton son, en haut à gauche | régler le volume, couper le son |
+| croix, en haut à droite | fermer l'application et enlever sa case |
+| double-clic | aller la voir, et la rouvrir si elle est réduite |
 | clic droit | tailles toutes prêtes, envoyer ailleurs, retirer du plan sans fermer |
 
 - Le cadre en pointillé montre ce que ton écran affiche.
@@ -66,6 +72,18 @@ Chacun se change avec **Modifier les raccourcis…**.
 - **Désactiver** (chaque côté) : on n'y va plus et rien ne passe par ce bord. Utile avec un second écran.
 - **Tout remettre comme avant** rend à chaque fenêtre sa place d'origine et vide les cinq écrans, sans rien fermer.
   Fermer Boussole rend aussi les places, mais garde le plan.
+
+**Fenêtres réduites.** Une fenêtre réduite revient à sa place quand tu reviens sur son écran, ou par un double-clic sur
+sa mini-fenêtre. Celle que tu réduis sous tes yeux reste réduite tant que tu ne quittes pas l'écran.
+
+**Fermer pour de bon.** Certaines applications (Discord, Steam…) cachent leur fenêtre et continuent près de l'horloge.
+Boussole propose alors de les quitter complètement, et s'en souvient pour les fois suivantes. Si une application demande
+d'enregistrer, sa fenêtre est montrée. Si elle ne se ferme toujours pas, un nouveau clic sur la croix propose de forcer.
+L'Explorateur et les navigateurs ne sont jamais arrêtés : seule leur fenêtre se ferme.
+
+**Son d'une seule fenêtre.** Avec Chrome, Edge et Brave, le haut-parleur coupe la fenêtre choisie et laisse jouer les
+autres ; **Couper toutes ses fenêtres** coupe tout le navigateur. Edge le permet d'office. Chrome demande une option, à
+activer une fois : Boussole t'indique comment.
 
 Cliquer sur une application rangée dans la barre des tâches, ou la choisir avec Alt+Tab, fait glisser jusqu'à elle.
 
@@ -86,6 +104,21 @@ S'il manque des applications, Boussole demande **Ouvrir les applications ?** Ave
 **Navigateurs.** Chrome, Edge, Brave et Vivaldi sont rouverts avec le bon profil et sur la page qui était affichée à
 l'enregistrement. Deux profils restent deux fenêtres distinctes, même si elles montrent la même page.
 
+### Stream Deck
+
+Une touche par scène : elle porte son nom, montre les écrans qu'elle utilise et s'allume quand la scène est en place.
+
+![Aperçu des touches](docs/stream-deck.png)
+
+1. Installe le [logiciel Stream Deck](https://www.elgato.com/downloads) d'Elgato, version 7.1 ou plus.
+2. Dans Boussole, clique sur **Stream Deck…**, puis **Ajouter au Stream Deck**. Le logiciel d'Elgato demande
+   confirmation.
+3. Fais glisser **Boussole > Scène** sur tes touches. La première prend la scène 1, la suivante la scène 2, etc.
+
+Boussole doit être lancée ; sinon la touche affiche « Lance Boussole ». Le module a été essayé avec un logiciel Stream
+Deck simulé, pas encore sur un vrai appareil. S'il pose problème, l'action **Raccourci clavier** du Stream Deck avec
+Ctrl+Alt+F1 à F5 devrait aussi charger les scènes.
+
 ### Clair ou sombre
 
 En haut à droite : **comme Windows**, **claire** ou **sombre**.
@@ -102,8 +135,10 @@ En haut à droite : **comme Windows**, **claire** ou **sombre**.
 - **Onglets** : un onglet doit être détaché dans sa propre fenêtre avant d'être ajouté au plan.
 - **Administrateur** : pour déplacer une application lancée en administrateur (souvent OBS), Boussole doit l'être
   aussi. Un bouton le propose quand c'est nécessaire.
-- **Son** : c'est le mélangeur de volume de Windows, donc un seul réglage par application.
-- **Fermer** agit comme la croix de la fenêtre : certaines applications restent dans la zone de notification.
+- **Son** : le volume est celui du mélangeur de Windows, donc un seul réglage par application. Couper une seule fenêtre
+  de navigateur demande qu'il soit en français ou en anglais, et que l'onglet qui joue ne soit pas trop étroit : au-delà
+  d'une vingtaine d'onglets, le haut-parleur de l'onglet disparaît. Brave n'a pas été essayé, Firefox n'est pas pris en
+  charge.
 - **Taille** : certaines applications refusent de devenir plus petites qu'un minimum et débordent de leur case.
 - **Deux écrans** : le plan n'occupe qu'un écran. Certaines applications (Paint, VS Code et le Terminal à l'essai)
   débordent quand même sur l'autre : **désactive le côté** où il se trouve, signalé par « ⚠ écran voisin ».
@@ -117,7 +152,8 @@ Les réglages et les scènes sont dans `%APPDATA%\Boussole\config.json`.
 
 ## Développer
 
-Il faut le [SDK .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0).
+Il faut le [SDK .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0). [Node.js](https://nodejs.org/) 20.10 ou plus sert
+seulement à essayer le module Stream Deck.
 
 ### Fabriquer Boussole.exe
 
@@ -133,7 +169,8 @@ Le résultat est `dist\Boussole.exe` : un seul fichier, qui marche sans rien ins
 src/Boussole/Core     le plan : la vue qui glisse, la carte, les scènes, la reconnaissance des fenêtres
 src/Boussole/Native   Windows : fenêtres, navigateurs, lancement, son, raccourcis
 src/Boussole/UI       la carte, les mini-fenêtres, les dialogues, le thème
-src/Boussole/Setup    installation et désinstallation
+src/Boussole/Setup    installation, mise à jour, module Stream Deck
+streamdeck            le module Stream Deck (JavaScript, sans dépendance), mis en paquet à la compilation
 tests/Boussole.Tests  essais, sans aucun paquet externe
 tools/Atelier         fabrique l'icône, la démonstration et les captures
 ```
@@ -145,11 +182,12 @@ dotnet run --project tests\Boussole.Tests
 ```
 
 `--chrome` ouvre en plus Chrome avec deux profils d'essai, dans un dossier temporaire : tes profils ne sont pas
-touchés. `--windows` ouvre de vraies fenêtres pendant environ une minute et simule de courts appuis sur les
+touchés. `--tabs` coupe le son d'une fenêtre de Chrome et d'Edge, avec un son trop faible pour être entendu.
+`--windows` ouvre de vraies fenêtres pendant environ une minute et simule de courts appuis sur les
 raccourcis. Ferme Boussole avant et ne touche pas au clavier pendant ce temps.
 
 ```powershell
-dotnet run --project tests\Boussole.Tests -- --chrome --windows
+dotnet run --project tests\Boussole.Tests -- --chrome --tabs --windows
 ```
 
 ### Refaire la démonstration
