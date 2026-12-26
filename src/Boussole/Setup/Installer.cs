@@ -63,6 +63,13 @@ public static class Installer
         entry.SetValue("EstimatedSize", (int)(new FileInfo(places.Program).Length / 1024), RegistryValueKind.DWord);
     }
 
+    /// <summary>Après une mise à jour, les Paramètres de Windows doivent afficher la bonne version.</summary>
+    public static void RefreshVersion(InstallPlaces places, string version)
+    {
+        using var entry = Registry.CurrentUser.OpenSubKey(places.UninstallKey, writable: true);
+        if (entry is not null && entry.GetValue("DisplayVersion") as string != version) entry.SetValue("DisplayVersion", version);
+    }
+
     /// <summary>Retire raccourcis et inscriptions. Le programme, qui tourne encore, se supprime après.</summary>
     public static void Unregister(InstallPlaces places)
     {

@@ -23,6 +23,8 @@
                 <ComboBox x:Name="AppearanceBox" DockPanel.Dock="Right" Width="236" Margin="0,0,10,0" />
                 <Button x:Name="InstallButton" DockPanel.Dock="Right" Padding="14,5" Margin="0,0,10,0" Visibility="Collapsed"
                         Style="{DynamicResource PrimaryButton}" />
+                <Button x:Name="UpdateButton" DockPanel.Dock="Right" Padding="14,5" Margin="0,0,10,0" Visibility="Collapsed"
+                        Style="{DynamicResource PrimaryButton}" />
             </DockPanel>
 
             <Grid x:Name="ScenesHost" Grid.Row="1" Margin="4,0,4,4" />
@@ -62,6 +64,13 @@
                         <CheckBox x:Name="EdgeBox">
                             <TextBlock Text="Défiler en poussant la souris contre un bord" TextWrapping="Wrap" />
                         </CheckBox>
+                        <CheckBox x:Name="UpdateBox" Margin="0,8,0,0">
+                            <TextBlock Text="Chercher les mises à jour au démarrage" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <DockPanel Margin="0,8,0,0" LastChildFill="False">
+                            <Button x:Name="CheckButton" Content="Chercher maintenant" Padding="10,4" />
+                            <TextBlock x:Name="VersionText" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                        </DockPanel>
                         <Button x:Name="ElevateButton" Content="Relancer en administrateur" Margin="0,10,0,0" Padding="10,4"
                                 HorizontalAlignment="Left" Visibility="Collapsed" />
                         <TextBlock x:Name="WarningText" TextWrapping="Wrap" Foreground="{DynamicResource Warning}" Margin="0,8,0,0" />

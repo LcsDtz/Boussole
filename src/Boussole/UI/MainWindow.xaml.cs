@@ -39,6 +39,11 @@ public partial class MainWindow : Window
     private readonly BrowserTabs _tabs;
     private readonly WindowMuter _muter;
     private Task _muting = Task.CompletedTask;
+    private readonly DispatcherTimer _updateTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private Release? _update;
+    private CancellationTokenSource? _download;
+
+    internal Updater Updates { get; set; } = new();
 
     internal Board Board { get; }
     internal MapEditor Editor { get; }
@@ -104,6 +109,8 @@ public partial class MainWindow : Window
         _motionTimer.Stop();
         _launchTimer.Stop();
         _closeTimer.Stop();
+        _updateTimer.Stop();
+        _download?.Cancel();
         Launches.Cancel();
         _watcher?.Dispose();
         _hotkeys?.Dispose();
@@ -142,6 +149,7 @@ public partial class MainWindow : Window
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
             SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
             _refreshTimer.Start();
+            StartUpdates();
             _edgeTimer.IsEnabled = _config.EdgeNavigation;
         }
         Editor.SetNeighbours(Neighbours());
@@ -568,6 +576,7 @@ public partial class MainWindow : Window
         HelpButton.Click += (_, _) => ShowWelcome();
         InstallButton.Click += (_, _) => ShowWelcome();
         RefreshInstallButton();
+        WireUpdates();
 
         foreach (var label in new[] { "comme Windows", "claire", "sombre" }) AppearanceBox.Items.Add($"Apparence : {label}");
         System.Windows.Automation.AutomationProperties.SetName(AppearanceBox, "Apparence");
@@ -768,8 +777,7 @@ public partial class MainWindow : Window
         var places = InstallPlaces.Usual;
         try
         {
-            var version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
-            Installer.Install(places, Environment.ProcessPath!, desktop, startWithWindows, version);
+            Installer.Install(places, Environment.ProcessPath!, desktop, startWithWindows, Updater.Current.ToString());
         }
         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException or
                                       System.Runtime.InteropServices.COMException)
@@ -785,7 +793,7 @@ public partial class MainWindow : Window
 
     private void RestartElevated() => Restart(Environment.ProcessPath!, runAs: true);
 
-    private void Restart(string program, bool runAs)
+    private bool Restart(string program, bool runAs)
     {
         var start = new ProcessStartInfo(program) { UseShellExecute = true };
         if (runAs) start.Verb = "runas";
@@ -798,9 +806,123 @@ public partial class MainWindow : Window
         }
         catch (Win32Exception)
         {
-            return; // demande d'autorisation refusée : on continue comme avant
+            return false; // demande d'autorisation refusée : on continue comme avant
         }
         Close();
+        return true;
+    }
+
+    // ----- Mise à jour -----
+
+    private void WireUpdates()
+    {
+        VersionText.Text = $"Version {Updater.Current}";
+        UpdateBox.IsChecked = _config.CheckUpdates;
+        UpdateBox.Click += (_, _) =>
+        {
+            _config.CheckUpdates = UpdateBox.IsChecked == true;
+            Save();
+        };
+        CheckButton.Click += (_, _) => _ = LookForUpdate(asked: true);
+        UpdateButton.Click += (_, _) => _ = InstallUpdate();
+        _updateTimer.Tick += (_, _) =>
+        {
+            _updateTimer.Interval = TimeSpan.FromHours(24);
+            if (_config.CheckUpdates) _ = LookForUpdate(asked: false);
+        };
+    }
+
+    // Seul le programme publié, d'un seul fichier, sait se remplacer : pas une version en cours de développement.
+    private void StartUpdates()
+    {
+        if (!Installer.CanInstall || _windows is not Win32WindowSystem) return;
+        _ = Updater.CleanUpAsync(Environment.ProcessPath!);
+        if (Installer.IsInstalledCopy(InstallPlaces.Usual, Environment.ProcessPath))
+            Installer.RefreshVersion(InstallPlaces.Usual, Updater.Current.ToString());
+        _updateTimer.Start();
+    }
+
+    /// <summary>« asked » : l'utilisateur attend une réponse, même pour apprendre qu'il n'y a rien.</summary>
+    internal async Task LookForUpdate(bool asked)
+    {
+        if (_download is not null || !CheckButton.IsEnabled) return;
+        CheckButton.IsEnabled = false;
+        string? answer = null;
+        try
+        {
+            _update = await Updates.FindNewerAsync(Updater.Current);
+            if (_update is null) answer = $"Tu as la dernière version : {Updater.Current}.";
+        }
+        catch (Exception e) when (e is System.Net.Http.HttpRequestException or OperationCanceledException)
+        {
+            answer = "GitHub ne répond pas. Vérifie ta connexion, puis recommence.";
+        }
+        CheckButton.IsEnabled = true;
+        if (_released) return;
+        ShowUpdate();
+        if (!asked) return;
+        if (answer is not null) Question(new Question("Mise à jour", answer, "D'accord", null));
+        else await InstallUpdate();
+    }
+
+    private void ShowUpdate()
+    {
+        UpdateButton.Visibility = _update is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateButton.Content = $"Mise à jour {_update?.Version}";
+    }
+
+    internal async Task InstallUpdate()
+    {
+        if (_download is not null)
+        {
+            _download.Cancel();
+            return;
+        }
+        if (_update is not { } update || _asking) return;
+
+        var program = Environment.ProcessPath!;
+        if (!Installer.CanInstall || !Updater.CanReplace(program))
+        {
+            if (Question(new Question($"Boussole {update.Version} est disponible",
+                    "Boussole ne peut pas se remplacer toute seule dans ce dossier. Télécharge la nouvelle version sur sa page.", "Ouvrir la page", "Plus tard")))
+                Process.Start(new ProcessStartInfo(update.Page) { UseShellExecute = true })?.Dispose();
+            return;
+        }
+        if (!Question(new Question($"Installer Boussole {update.Version} ?",
+                $"Le téléchargement fait {update.Size / 1_000_000} Mo. Boussole se relance ensuite toute seule, avec tes scènes et tes réglages. Tes applications restent ouvertes.",
+                "Installer", "Plus tard"))) return;
+
+        _download = new CancellationTokenSource();
+        string? failure = null;
+        try
+        {
+            var progress = new Progress<double>(done =>
+            {
+                if (_download is not null) UpdateButton.Content = $"Téléchargement {done:0%} (annuler)";
+            });
+            await Updates.DownloadAsync(update, Updater.FreshFor(program), progress, _download.Token);
+            if (_released) return;
+            Updater.Replace(program);
+            if (Restart(program, runAs: false)) return;
+            Updater.Undo(program);
+            failure = "La nouvelle version n'a pas démarré. L'ancienne est toujours là.";
+        }
+        catch (OperationCanceledException)
+        {
+            // Annulé par l'utilisateur : le bouton permet de recommencer.
+        }
+        catch (Exception e) when (e is System.Net.Http.HttpRequestException or System.IO.IOException or
+                                      System.IO.InvalidDataException or UnauthorizedAccessException)
+        {
+            failure = $"{e.Message}\n\nRien n'a changé : tu peux recommencer plus tard.";
+        }
+        finally
+        {
+            _download?.Dispose();
+            _download = null;
+        }
+        ShowUpdate();
+        if (failure is not null) Question(new Question("Mise à jour impossible", failure, "D'accord", null));
     }
 
     private void OnBoardChanged()
