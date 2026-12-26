@@ -400,18 +400,41 @@ internal static class UiTests
                 Pump(500);
             });
 
-            Check.Run("la croix ferme l'application, puis enlève la case", () =>
+            Check.Run("une fenêtre réduite est signalée sur sa mini-fenêtre", () =>
             {
+                b = system.ListWindows().First(w => w.Title == "Essai B"); // relancée entre-temps
                 first = board.Add(a, Zone.Up);
+                second = board.Add(b, Zone.Up);
+                window.ShowMap();
                 Pump(500);
-                Tile(first).CloseButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                system.Minimize(a.Handle);
+                Pump(2500);
+                Check.True($"{Tile(first).Body.ToolTip}".Contains("réduite"), $"{Tile(first).Body.ToolTip}");
+            });
+
+            Check.Run("la croix ferme l'application et enlève sa case", () =>
+            {
+                Press(Tile(first).CloseButton);
+                Pump(1500);
                 Check.True(dummies.Exited(a), "toujours ouverte");
-                Pump(3500);
-                Check.True(board.HandleOf(first) == 0,
-                    $"encore rattachée (fenêtre {system.Exists(board.HandleOf(first))}, mouvement {board.Camera.Moving}, glisser {map.IsDragging})");
-                Tile(first).CloseButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                Pump(400);
+                Check.True(!board.Config.Windows.Contains(first), "case restée");
+            });
+
+            Check.Run("fermée après l'arrivée d'une scène, elle se ferme aussi", () =>
+            {
+                board.SaveScene(0, "Essai");
+                window.ClearAll();
+                Pump(500);
+                window.LoadScene(0);
+                Pump(1500);
+                var entry = board.EntryFor(b.Handle)!;
+                window.ShowMap();
+                Pump(500);
+                Press(Tile(entry).CloseButton);
+                Pump(1500);
+                Check.True(dummies.Exited(b), "toujours ouverte");
                 Check.Equal(0, map.Tiles.Count, "case restée");
+                Check.Equal(1, board.Config.Scenes[0]!.Windows.Count, "la scène, elle, la garde");
             });
         }
         finally

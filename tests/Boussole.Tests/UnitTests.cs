@@ -11,6 +11,43 @@ internal static class UnitTests
         public long Now = 1000;
     }
 
+    private sealed class Closer
+    {
+        private readonly Clock _clock = new();
+        public FakeWindows Windows { get; } = new();
+        public Board Board { get; }
+        public CloseQueue Queue { get; }
+        public bool Answer { get; set; } = true;
+        public int Questions { get; private set; }
+
+        public Closer()
+        {
+            Board = new Board(Windows, new AppConfig(), () => _clock.Now);
+            Queue = new CloseQueue(Board, Windows, _ =>
+            {
+                Questions++;
+                return Answer;
+            }, () => _clock.Now);
+            Queue.StillOpen += Board.Reveal;
+        }
+
+        public FakeWindows.Window Open(FakeWindows.OnClose whenClosed)
+        {
+            var window = Windows.Open("Salon", "discord");
+            window.WhenClosed = whenClosed;
+            return window;
+        }
+
+        public void Wait(int seconds)
+        {
+            for (var i = 0; i < seconds * 4; i++)
+            {
+                _clock.Now += 250;
+                Queue.Tick();
+            }
+        }
+    }
+
     private static (FakeWindows Windows, Board Board, Clock Clock) NewBoard()
     {
         var windows = new FakeWindows();
@@ -444,30 +481,140 @@ internal static class UnitTests
             Check.True(!w.IsOnScreen(again.Bounds), "rangée sur son écran");
         });
 
-        Check.Run("fermée par sa croix, la case n'accapare pas une autre fenêtre de la même application", () =>
+        Check.Run("la croix ferme l'application et enlève sa case, sans prendre une autre fenêtre", () =>
         {
-            var (w, board, _) = NewBoard();
-            var first = w.Open("Sans titre - Bloc-notes", "notepad");
-            var other = w.Open("liste - Bloc-notes", "notepad");
-            var entry = board.Add(w.Info(first), Zone.Center);
-            board.Close(entry);
-            board.Refresh();
-            Check.Equal((nint)0, board.HandleOf(entry), "autre fenêtre prise");
-            var again = w.Open("Sans titre - Bloc-notes", "notepad");
-            board.Refresh();
-            Check.Equal(again.Handle, board.HandleOf(entry), "relance");
-            Check.True(w.IsOnScreen(other.Bounds), "l'autre a bougé");
+            var c = new Closer();
+            var first = c.Windows.Open("Sans titre - Bloc-notes", "notepad");
+            var other = c.Windows.Open("liste - Bloc-notes", "notepad");
+            var entry = c.Board.Add(c.Windows.Info(first), Zone.Center);
+            var before = other.Bounds;
+            Check.Equal(CloseResult.Started, c.Queue.Close(entry), "réponse");
+            c.Wait(1);
+            Check.Equal(0, c.Board.Config.Windows.Count, "cases");
+            Check.Equal(before, other.Bounds, "l'autre a bougé");
+            Check.True(!c.Queue.Busy, "suivi terminé");
         });
 
-        Check.Run("fermer depuis la carte affiche d'abord la fenêtre", () =>
+        Check.Run("cachée près de l'horloge, elle est quittée pour de bon après accord", () =>
         {
-            var (w, board, _) = NewBoard();
-            var notes = w.Open("Notes", "notepad");
-            var entry = board.Add(w.Info(notes), Zone.Up);
-            board.Close(entry);
-            Check.True(w.Log.Contains("fermer Notes à l'écran=True"), string.Join(", ", w.Log));
+            var c = new Closer();
+            var chat = c.Open(FakeWindows.OnClose.HidesInTray);
+            var entry = c.Board.Add(c.Windows.Info(chat), Zone.Down);
+            c.Queue.Close(entry);
+            c.Wait(1);
+            Check.Equal(0, c.Board.Config.Windows.Count, "la case part tout de suite");
+            Check.Equal(0, c.Questions, "question trop tôt");
+            Check.True(c.Windows.IsOnScreen(chat.Bounds), "rouverte plus tard, elle doit être à l'écran");
+            c.Wait(5);
+            Check.Equal(1, c.Questions, "questions");
+            c.Wait(5);
+            Check.True(!c.Windows.Running.Contains(chat.Handle), "tourne encore");
+            var log = c.Windows.Log;
+            Check.True(log.IndexOf("demander à discord de quitter") is >= 0 and var asked && asked < log.IndexOf("arrêter discord"),
+                string.Join(", ", log));
         });
 
+        Check.Run("si on refuse, elle continue de tourner ; déjà cachée, la croix la quitte aussi", () =>
+        {
+            var c = new Closer { Answer = false };
+            var chat = c.Open(FakeWindows.OnClose.HidesInTray);
+            c.Queue.Close(c.Board.Add(c.Windows.Info(chat), Zone.Center));
+            c.Wait(12);
+            Check.True(c.Windows.Running.Contains(chat.Handle), "quittée malgré le refus");
+            Check.True(!c.Queue.Busy, "suivi terminé");
+
+            c.Answer = true;
+            chat.Visible = true;
+            var entry = c.Board.Add(c.Windows.Info(chat), Zone.Center);
+            chat.Visible = false; // fermée par sa propre croix
+            c.Queue.Close(entry);
+            c.Wait(12);
+            Check.True(!c.Windows.Running.Contains(chat.Handle), "tourne encore");
+        });
+
+        Check.Run("une application lente à finir, ou qui a une autre fenêtre, n'est pas arrêtée", () =>
+        {
+            var c = new Closer();
+            var slow = c.Open(FakeWindows.OnClose.Lingers);
+            c.Queue.Close(c.Board.Add(c.Windows.Info(slow), Zone.Center));
+            c.Wait(3);
+            c.Windows.Running.Remove(slow.Handle);
+            c.Wait(6);
+
+            var editor = c.Open(FakeWindows.OnClose.Lingers);
+            c.Open(FakeWindows.OnClose.Exits);
+            c.Queue.Close(c.Board.Add(c.Windows.Info(editor), Zone.Center));
+            c.Wait(12);
+            Check.Equal(0, c.Questions, "questions");
+            Check.True(c.Windows.Log.All(line => !line.StartsWith("arrêter")), "arrêtée");
+        });
+
+        Check.Run("si elle demande quelque chose, sa fenêtre est montrée ; annulé, la case reste", () =>
+        {
+            var c = new Closer();
+            var notes = c.Open(FakeWindows.OnClose.AsksFirst);
+            var entry = c.Board.Add(c.Windows.Info(notes), Zone.Up);
+            notes.Minimized = true;
+            c.Queue.Close(entry);
+            c.Wait(1);
+            Check.True(!c.Windows.IsOnScreen(notes.Bounds), "montrée trop tôt");
+            c.Wait(1);
+            Check.True(!notes.Minimized && c.Windows.IsOnScreen(notes.Bounds), "pas montrée");
+            Check.Equal(CloseResult.Started, c.Queue.Close(entry), "deuxième essai");
+            c.Wait(3);
+            Check.Equal(CloseResult.Stubborn, c.Queue.Close(entry), "troisième essai");
+            c.Wait(130);
+            Check.True(!c.Queue.Busy && !c.Board.IsClosing(entry), "abandon");
+            Check.True(c.Board.Config.Windows.Contains(entry), "case perdue");
+            Check.True(c.Windows.Running.Contains(notes.Handle), "arrêtée sans accord");
+        });
+
+        Check.Run("une fenêtre administrateur ne se ferme pas, et on le sait", () =>
+        {
+            var c = new Closer();
+            var admin = c.Open(FakeWindows.OnClose.Exits);
+            admin.Refuses = true;
+            var entry = c.Board.Add(c.Windows.Info(admin), Zone.Center);
+            Check.Equal(CloseResult.Refused, c.Queue.Close(entry), "réponse");
+            Check.True(!c.Queue.Busy && !c.Board.IsClosing(entry), "suivi inutile");
+        });
+
+        // ----- Fenêtres réduites -----
+
+        Check.Run("réduite, une fenêtre revient quand on revient sur son écran", () =>
+        {
+            var (w, board, _) = NewBoard();
+            var (first, _, obs, google) = Pair(w, board, Zone.Right);
+            obs.Minimized = true;
+            google.Minimized = true;
+            Tap(board, Direction.Right); // demi-écran : le milieu est encore à moitié visible
+            Check.True(!google.Minimized, "celle de droite devrait être rouverte");
+            Check.True(obs.Minimized, "celle du milieu, réduite sous nos yeux, doit le rester");
+            Tap(board, Direction.Left);
+            Check.True(!obs.Minimized, "revenu au milieu, elle devrait être rouverte");
+            Check.Equal(first.Rect.ToPixels(w.WorkArea), obs.Bounds, "à sa place");
+        });
+
+        Check.Run("aller voir une fenêtre réduite la rouvre, même sans changer d'écran", () =>
+        {
+            var (w, board, _) = NewBoard();
+            var (_, _, obs, _) = Pair(w, board, Zone.Right);
+            obs.Minimized = true;
+            board.GlideTo(Zone.Center, obs.Handle);
+            Finish(board);
+            Check.True(!obs.Minimized, "encore réduite");
+            Check.Equal(obs.Handle, w.Foreground, "clavier");
+        });
+
+        Check.Run("cachée près de l'horloge n'est pas réduite : elle reste cachée", () =>
+        {
+            var (w, board, _) = NewBoard();
+            var (_, _, _, google) = Pair(w, board, Zone.Right);
+            google.Minimized = true;
+            google.Visible = false;
+            board.JumpTo(Zone.Right);
+            Check.True(google.Minimized, "rouverte");
+        });
         Check.Run("une fenêtre administrateur est signalée", () =>
         {
             var (w, board, _) = NewBoard();

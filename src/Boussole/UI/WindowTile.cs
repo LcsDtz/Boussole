@@ -86,7 +86,7 @@ internal sealed class WindowTile : Grid
         _title.Text = problem ?? title;
         _title.SetResourceReference(TextBlock.ForegroundProperty, warning ? "Warning" : "Muted");
         _frame.SetResourceReference(Border.BorderBrushProperty, warning ? "Warning" : "Primary");
-        _frame.Opacity = open ? 1 : 0.5;
+        _frame.Opacity = problem is null || warning ? 1 : 0.5;
         Body.ToolTip = $"{app}\n{problem ?? title}\n\nGlisse pour déplacer, tire un bord pour redimensionner.\nDouble-clic : aller la voir. Clic droit : autres choix.";
         SoundButton.Content = muted ? "\uE74F" : "\uE767";
         SoundButton.ToolTip = muted ? "Son coupé" : "Volume";

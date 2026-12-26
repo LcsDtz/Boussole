@@ -43,6 +43,13 @@ public sealed class LaunchQueue(Board board, Func<AppLaunch, bool> start, Func<l
         _items.Clear();
     }
 
+    /// <summary>On ne l'attend plus : l'utilisateur vient de la fermer.</summary>
+    public void Forget(WindowEntry entry)
+    {
+        board.StopExpecting(entry);
+        _items.RemoveAll(item => item.Entry == entry);
+    }
+
     /// <summary>À appeler régulièrement tant que « Busy ».</summary>
     public void Tick()
     {

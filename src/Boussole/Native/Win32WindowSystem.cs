@@ -105,10 +105,12 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
     }
 
     // Les mêmes règles, à peu près, que la barre des tâches.
-    private static bool IsApplicationWindow(nint handle)
+    private static bool IsApplicationWindow(nint handle, bool otherDesktops = false)
     {
+        const int ByShell = 2; // Windows la masque parce qu'elle est sur un autre bureau virtuel
         if (!IsWindowVisible(handle) || TitleOf(handle).Length == 0) return false;
-        if (DwmGetWindowAttribute(handle, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return false;
+        if (DwmGetWindowAttribute(handle, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0 &&
+            !(otherDesktops && cloaked == ByShell)) return false;
 
         var style = (long)GetWindowLongPtr(handle, GWL_EXSTYLE);
         if ((style & WS_EX_NOACTIVATE) != 0) return false;
@@ -306,7 +308,8 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
     public void Restore(nint handle, PixelRect bounds, bool maximized)
     {
         Unclip(handle);
-        if (!IsIconic(handle))
+        var hidden = !IsWindowVisible(handle);
+        if (!IsIconic(handle) && !hidden)
         {
             // Sans masquage : sa place d'origine est peut-être sur un autre écran.
             if (!IsHungAppWindow(handle)) MoveFrame(handle, bounds, settled: true, out _);
@@ -314,11 +317,11 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
             return;
         }
 
-        // Réduite : on corrige seulement l'endroit où elle réapparaîtra.
+        // Réduite, ou cachée près de l'horloge : on corrige seulement l'endroit où elle réapparaîtra.
         var placement = new WINDOWPLACEMENT { Length = Marshal.SizeOf<WINDOWPLACEMENT>() };
         if (!GetWindowPlacement(handle, ref placement)) return;
         placement.NormalPosition = ToWorkspace(bounds);
-        placement.ShowCmd = SW_SHOWMINNOACTIVE;
+        placement.ShowCmd = hidden ? SW_HIDE : SW_SHOWMINNOACTIVE;
         placement.Flags = maximized ? 0x2 /* se rouvre agrandie */ : 0;
         SetWindowPlacement(handle, ref placement);
     }
@@ -345,7 +348,24 @@ public sealed class Win32WindowSystem(Func<string?>? preferredScreen = null) : I
 
     public void FocusDesktop() => Focus(GetShellWindow());
 
-    public void Close(nint handle) => PostMessage(handle, WM_CLOSE, 0, 0);
+    public bool Close(nint handle) => PostMessage(handle, WM_CLOSE, 0, 0) || !IsWindow(handle);
+
+    public RunningApp? AppOf(nint handle) => AppProcesses.Of(handle);
+    public bool IsRunning(RunningApp app) => AppProcesses.IsRunning(app);
+    public RunningApp AskToQuit(RunningApp app) => AppProcesses.AskToQuit(app);
+    public void Quit(RunningApp app) => AppProcesses.Quit(app);
+
+    public bool HasWindows(RunningApp app)
+    {
+        var members = AppProcesses.MembersOf(app);
+        var found = false;
+        EnumWindows((handle, _) =>
+        {
+            found = members.Contains(ProcessIdOf(handle)) && IsApplicationWindow(handle, otherDesktops: true);
+            return !found;
+        }, 0);
+        return found;
+    }
 
     /// <summary>Ramène à l'écran les fenêtres restées hors champ (après un arrêt brutal, par exemple).</summary>
     public int Rescue(Func<WindowInfo, bool>? only = null)

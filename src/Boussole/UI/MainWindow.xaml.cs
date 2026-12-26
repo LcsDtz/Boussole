@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _edgeTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly DispatcherTimer _motionTimer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(10) };
     private readonly DispatcherTimer _launchTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private readonly DispatcherTimer _closeTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Stopwatch _motionClock = new();
     private readonly EdgeDetector _edges = new();
     private readonly HudWindow _hud = new();
@@ -39,6 +40,7 @@ public partial class MainWindow : Window
     internal Board Board { get; }
     internal MapEditor Editor { get; }
     internal LaunchQueue Launches { get; }
+    internal CloseQueue Closings { get; }
 
     /// <summary>Comment poser une question, demander un nom et lancer une application : remplacés dans les tests.</summary>
     internal Func<Question, bool> Ask { get; set; }
@@ -63,6 +65,13 @@ public partial class MainWindow : Window
         Board = new Board(_windows, _config);
         Editor = new MapEditor(_windows, Board, Surface, Map, Overlay, new AudioMixer(), ScreenAspect());
         Launches = new LaunchQueue(Board, launch => Start(launch));
+        Closings = new CloseQueue(Board, _windows, MayQuit);
+        Closings.StillOpen += entry =>
+        {
+            // La carte s'efface : la question que pose l'application doit être visible.
+            HideMap();
+            Board.Reveal(entry);
+        };
 
         Logo.Source = new DrawingImage(AppIcon.Draw(detailed: true));
         Decorate();
@@ -76,6 +85,7 @@ public partial class MainWindow : Window
         _edgeTimer.Tick += (_, _) => OnEdgeTick();
         _motionTimer.Tick += (_, _) => OnMotionTick();
         _launchTimer.Tick += (_, _) => OnLaunchTick();
+        _closeTimer.Tick += (_, _) => OnCloseTick();
         Loaded += OnLoaded;
     }
 
@@ -88,6 +98,7 @@ public partial class MainWindow : Window
         _edgeTimer.Stop();
         _motionTimer.Stop();
         _launchTimer.Stop();
+        _closeTimer.Stop();
         Launches.Cancel();
         _watcher?.Dispose();
         _hotkeys?.Dispose();
@@ -454,14 +465,52 @@ public partial class MainWindow : Window
         Editor.GoRequested += GoTo;
         Editor.MoveRequested += (entry, zone, rect) => Change(() => Board.Move(entry, zone, rect));
         Editor.RemoveRequested += entry => Change(() => Board.Remove(entry));
-        Editor.CloseRequested += entry =>
-        {
-            // La carte s'efface : une éventuelle demande de confirmation doit être visible.
-            if (Board.HandleOf(entry) != 0) HideMap();
-            Board.Close(entry);
-        };
+        Editor.CloseRequested += CloseApp;
         Editor.LockRequested += () => Change(() => Board.SetLock(!_config.LockCenter));
         Editor.SideRequested += side => Change(() => Board.SetSide(side, !_config.IsOpen(side)));
+    }
+
+    // ----- Fermeture des applications -----
+
+    private void CloseApp(WindowEntry entry)
+    {
+        Launches.Forget(entry);
+        var name = _windows.AppNameOf(Board.HandleOf(entry), entry.ProcessName);
+        switch (Closings.Close(entry))
+        {
+            case CloseResult.Refused:
+                Question(new Question($"{name} est lancée en administrateur",
+                    "Windows interdit à Boussole de la fermer. Ferme-la toi-même, ou utilise « Relancer en administrateur » en haut à droite de la carte.",
+                    "D'accord", null));
+                break;
+            case CloseResult.Stubborn when Question(new Question($"Forcer la fermeture de {name} ?",
+                "Elle ne se ferme pas. En forçant, ce qui n'est pas enregistré est perdu.", "Forcer", "Attendre")):
+                if (!Closings.Force(entry))
+                    Question(new Question($"Boussole ne force pas {name}", "Ferme cette fenêtre toi-même, par sa croix.", "D'accord", null));
+                break;
+        }
+        Editor.UpdateStates();
+        if (Closings.Busy) _closeTimer.Start();
+    }
+
+    private void OnCloseTick()
+    {
+        if (_asking || _motionTimer.IsEnabled || Editor.IsDragging) return;
+        Closings.Tick();
+        if (!Closings.Busy) _closeTimer.Stop();
+    }
+
+    // L'application a caché sa fenêtre et tourne toujours. La réponse « oui » vaut pour les fois suivantes.
+    private bool MayQuit(RunningApp app)
+    {
+        if (_config.QuitFully.Contains(app.Key)) return true;
+        if (!Question(new Question($"Quitter complètement {app.Name} ?",
+                $"Sa fenêtre est fermée, mais {app.Name} continue de tourner près de l'horloge. La quitter arrête aussi ce qu'elle fait : appel, téléchargement, musique.\n\n" +
+                "Si tu choisis de la quitter, Boussole le fera sans demander les prochaines fois.",
+                "Quitter complètement", "Laisser tourner"))) return false;
+        _config.QuitFully.Add(app.Key);
+        Save();
+        return true;
     }
 
     private void BuildSettings()

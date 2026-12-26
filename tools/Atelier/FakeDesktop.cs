@@ -102,7 +102,12 @@ internal sealed class FakeDesktop : IDesktop
 
     public void Focus(nint handle) => Foreground = handle;
     public void FocusDesktop() => Foreground = 0;
-    public void Close(nint handle) => Stack.RemoveAll(w => w.Handle == handle);
+    public bool Close(nint handle) => Stack.RemoveAll(w => w.Handle == handle) > 0;
+    public RunningApp? AppOf(nint handle) => null;
+    public bool IsRunning(RunningApp app) => false;
+    public bool HasWindows(RunningApp app) => false;
+    public RunningApp AskToQuit(RunningApp app) => app;
+    public void Quit(RunningApp app) { }
 
     public AppLaunch? DescribeLaunch(nint handle, bool withPage)
     {

@@ -12,9 +12,9 @@ internal static class NativeMethods
     public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10,
         SWP_ASYNCWINDOWPOS = 0x4000;
     public const nint HWND_BOTTOM = 1, HWND_TOPMOST = -1, HWND_NOTOPMOST = -2;
-    public const int SW_SHOWNOACTIVATE = 4, SW_MAXIMIZE = 3, SW_SHOWMINNOACTIVE = 7, SW_RESTORE = 9;
+    public const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 4, SW_MAXIMIZE = 3, SW_SHOWMINNOACTIVE = 7, SW_RESTORE = 9;
     public const uint GW_OWNER = 4, GA_ROOTOWNER = 3;
-    public const uint WM_CLOSE = 0x10, WM_GETICON = 0x7F, WM_HOTKEY = 0x312;
+    public const uint WM_CLOSE = 0x10, WM_QUERYENDSESSION = 0x11, WM_ENDSESSION = 0x16, WM_GETICON = 0x7F, WM_HOTKEY = 0x312;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
 
     [StructLayout(LayoutKind.Sequential)]

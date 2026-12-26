@@ -20,8 +20,10 @@ public sealed class Board
     private readonly Dictionary<Guid, (PixelRect Bounds, bool Maximized)> _settled = [];
     private readonly HashSet<Guid> _shown = [];
     private readonly HashSet<Guid> _blocked = [];
-    // Après la croix d'une mini-fenêtre : les autres fenêtres déjà ouvertes, que la case ne doit pas accaparer.
-    private readonly Dictionary<Guid, HashSet<nint>> _ignored = [];
+    // Fermées par la croix de leur mini-fenêtre : la case part avec la fenêtre.
+    private readonly HashSet<Guid> _closing = [];
+    // Fenêtres réduites à rouvrir pendant ce mouvement : celles des écrans où l'on arrive.
+    private readonly HashSet<Guid> _reopen = [];
     // Applications en cours de lancement, avec les fenêtres qui existaient avant : la leur sera une nouvelle.
     private readonly Dictionary<Guid, HashSet<nint>> _expected = [];
     private nint _lastForeground;
@@ -72,6 +74,8 @@ public sealed class Board
     {
         Capture();
         _focusAfterMove = 0;
+        // Réduite sous les yeux de l'utilisateur, une fenêtre le reste : seules reviennent celles qu'on retrouve.
+        Reopen(entry => ViewOf(entry) is null);
         Camera.Press(direction, step);
     }
 
@@ -79,6 +83,7 @@ public sealed class Board
     {
         Capture();
         _focusAfterMove = focus;
+        Reopen(entry => entry.Zone == zone || ViewOf(entry) is null);
         Camera.GlideTo(zone);
     }
 
@@ -101,6 +106,16 @@ public sealed class Board
         }
         Settle();
         return false;
+    }
+
+    private void Reopen(Func<WindowEntry, bool> chosen)
+    {
+        foreach (var entry in config.Windows.Where(chosen))
+        {
+            var handle = HandleOf(entry);
+            // Cachée (zone de notification) n'est pas réduite : celle-là, son application l'a voulue ainsi.
+            if (handle != 0 && windows.IsMinimized(handle) && windows.IsVisible(handle)) _reopen.Add(entry.Id);
+        }
     }
 
     // ----- Réglages du plan -----
@@ -213,6 +228,7 @@ public sealed class Board
         Forget(entry.Id);
         _handles.Remove(entry.Id);
         _expected.Remove(entry.Id);
+        _closing.Remove(entry.Id);
         Changed?.Invoke();
     }
 
@@ -226,6 +242,7 @@ public sealed class Board
         _shown.Clear();
         _blocked.Clear();
         _expected.Clear();
+        _closing.Clear();
         config.ActiveScene = -1;
         Camera.JumpTo(Zone.Center);
         Changed?.Invoke();
@@ -269,7 +286,7 @@ public sealed class Board
         if (index < 0 || index >= config.Scenes.Count || config.Scenes[index] is not { } scene) return [];
         Capture();
         _expected.Clear();
-        _ignored.Clear();
+        _closing.Clear();
 
         var held = config.Windows.Where(entry => HandleOf(entry) is var handle && handle != 0 && windows.Exists(handle))
             .ToDictionary(HandleOf);
@@ -343,19 +360,36 @@ public sealed class Board
 
     public void StopExpecting(WindowEntry entry) => _expected.Remove(entry.Id);
 
-    /// <summary>Ferme l'application ; si elle l'est déjà, enlève sa case.</summary>
-    public void Close(WindowEntry entry)
+    /// <summary>
+    /// Demande à l'application de se fermer ; sa case part avec sa fenêtre. Faux si Windows refuse.
+    /// La suite (application restée en arrière-plan…) est l'affaire de <see cref="CloseQueue"/>.
+    /// </summary>
+    public bool Close(WindowEntry entry)
     {
         var handle = HandleOf(entry);
         if (handle == 0)
         {
             Remove(entry);
-            return;
+            return true;
         }
-        // On l'amène à l'écran d'abord : une demande de confirmation doit être visible.
-        if (ViewOf(entry) is null || Covered(entry)) JumpTo(entry.Zone, handle);
-        _ignored[entry.Id] = windows.ListWindows().Select(window => window.Handle).Where(h => h != handle).ToHashSet();
-        windows.Close(handle);
+        _closing.Add(entry.Id);
+        if (windows.Close(handle)) return true;
+        _closing.Remove(entry.Id);
+        return false;
+    }
+
+    public bool IsClosing(WindowEntry entry) => _closing.Contains(entry.Id);
+
+    /// <summary>L'utilisateur a renoncé à fermer.</summary>
+    public void StopClosing(WindowEntry entry) => _closing.Remove(entry.Id);
+
+    /// <summary>Amène la fenêtre à l'écran, pour que l'on voie la question qu'elle pose.</summary>
+    public void Reveal(WindowEntry entry)
+    {
+        var handle = HandleOf(entry);
+        if (handle == 0 || !config.IsOpen(entry.Zone)) return;
+        if (ViewOf(entry) is null || Covered(entry) || windows.IsMinimized(handle)) JumpTo(entry.Zone, handle);
+        else FocusView(handle);
     }
 
     // ----- Suivi de Windows -----
@@ -373,8 +407,15 @@ public sealed class Board
         var changed = false;
         foreach (var (id, handle) in _handles.ToList())
         {
-            // Une application qu'on lance montre parfois un écran de démarrage, caché ensuite.
-            if (windows.Exists(handle) && (!_expected.ContainsKey(id) || windows.IsVisible(handle))) continue;
+            // Une application qu'on lance montre parfois un écran de démarrage, caché ensuite. Une application
+            // qu'on ferme se contente parfois de se cacher.
+            var closing = _closing.Contains(id);
+            if (windows.Exists(handle) && (!(closing || _expected.ContainsKey(id)) || windows.IsVisible(handle))) continue;
+            if (closing && config.Windows.FirstOrDefault(entry => entry.Id == id) is { } closed)
+            {
+                Remove(closed);
+                continue;
+            }
             _handles.Remove(id);
             Forget(id);
             changed = true;
@@ -400,15 +441,12 @@ public sealed class Board
             }
 
             var used = matches.Select(m => m.Window.Handle).ToHashSet();
-            bool Allowed(WindowEntry entry, WindowInfo window) =>
-                !used.Contains(window.Handle) &&
-                (!_ignored.TryGetValue(entry.Id, out var ignored) || !ignored.Contains(window.Handle));
+            bool Allowed(WindowEntry entry, WindowInfo window) => !used.Contains(window.Handle);
             matches.AddRange(WindowMatcher.Match(missing.Where(e => !_expected.ContainsKey(e.Id)), open, Allowed));
 
             foreach (var (entry, window) in matches)
             {
                 var launched = _expected.ContainsKey(entry.Id);
-                _ignored.Remove(entry.Id);
                 windows.Recover(window.Handle);
                 _handles[entry.Id] = window.Handle;
                 if (window.AppId.Length > 0) entry.AppId = window.AppId;
@@ -608,7 +646,10 @@ public sealed class Board
 
     private void Settle()
     {
+        // Arrivé pile sur un écran, on y retrouve tout, même ce qui était resté à demi visible en chemin.
+        Reopen(entry => ZoneMap.Offset(entry.Zone) is var (x, y) && Camera.X == x && Camera.Y == y);
         Layout(settled: true);
+        _reopen.Clear();
         FocusView(_focusAfterMove);
         _focusAfterMove = 0;
         _quietUntil = _clock() + QuietMs;
@@ -624,7 +665,12 @@ public sealed class Board
         foreach (var entry in config.Windows.OrderBy(e => pinned && e.Zone == Zone.Center ? 0 : 1))
         {
             var handle = HandleOf(entry);
-            if (handle == 0 || windows.IsMinimized(handle) || ViewOf(entry) is not { } view) continue;
+            if (handle == 0 || ViewOf(entry) is not { } view) continue;
+            if (windows.IsMinimized(handle))
+            {
+                if (!_reopen.Contains(entry.Id)) continue;
+                _shown.Remove(entry.Id); // rouverte, elle repasse devant
+            }
             var raised = Show(entry, handle, view, settled);
             if (!pinned) continue;
             if (entry.Zone == Zone.Center) raisedBelow |= raised;

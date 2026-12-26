@@ -309,6 +309,73 @@ internal static class IntegrationTests
                 Near(originals[b.Handle], system.GetBounds(b.Handle), "B");
             });
 
+            Check.Run("réduite, elle est rouverte à sa place quand on revient sur son écran", () =>
+            {
+                board.JumpTo(Zone.Center);
+                board.Move(entryA, Zone.Center, placeA);
+                Settle();
+                ShowWindow(a.Handle, 6); // réduire
+                Settle();
+                board.Refresh();
+                Check.True(system.IsMinimized(a.Handle), "rouverte sans raison");
+                board.GlideTo(Zone.Left);
+                Glide(board);
+                Check.True(system.IsMinimized(a.Handle), "rouverte en partant");
+                board.GlideTo(Zone.Center);
+                Glide(board);
+                Settle();
+                Check.True(!system.IsMinimized(a.Handle), "encore réduite");
+                Near(View(placeA), system.GetBounds(a.Handle), "A");
+            });
+
+            foreach (var option in new[] { "--polite", "--deaf" })
+            Check.Run($"une application qui se cache près de l'horloge est quittée, elle et ses assistants ({option})", () =>
+            {
+                var tray = dummies.Open("Essai D", "--tray", option);
+                var entry = board.Add(tray, Zone.Center);
+                Settle();
+                var family = ProcessTree.Snapshot().FamilyOf(tray.ProcessId).Where(id => id != tray.ProcessId).ToList();
+                var names = family.ToDictionary(id => id, id => ProcessTree.Snapshot().NameOf(id));
+                Check.Equal(1, names.Values.Count(name => name.Equals("ping", StringComparison.OrdinalIgnoreCase)), "programme étranger");
+                Check.Equal(1, names.Values.Count(name => name == "Boussole.Tests"), "assistant");
+
+                var questions = 0;
+                var queue = new CloseQueue(board, system, app =>
+                {
+                    questions++;
+                    return true;
+                });
+                Check.Equal(CloseResult.Started, queue.Close(entry), "réponse");
+                var watch = Stopwatch.StartNew();
+                while (queue.Busy && watch.Elapsed.TotalSeconds < 15)
+                {
+                    Thread.Sleep(100);
+                    queue.Tick();
+                }
+                Check.True(!board.Config.Windows.Contains(entry), "case restée");
+                Check.Equal(1, questions, "questions");
+                Check.True(dummies.Exited(tray), "tourne encore");
+                Settle();
+                var left = ProcessTree.Snapshot();
+                foreach (var (id, name) in names)
+                {
+                    var alive = left.NameOf(id) == name;
+                    if (name.Equals("ping", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Check.True(alive, "un autre programme a été arrêté");
+                        Process.GetProcessById(id).Kill();
+                    }
+                    else if (name == "Boussole.Tests") Check.True(!alive, "assistant encore là");
+                }
+            });
+
+            Check.Run("l'Explorateur et les navigateurs ne sont jamais arrêtés", () =>
+            {
+                foreach (var window in system.ListWindows().Where(w => WindowMatcher.Browsers.Contains(w.ProcessName) || w.ProcessName == "explorer"))
+                    Check.True(system.AppOf(window.Handle) is null, window.ProcessName);
+                Check.True(system.AppOf(GetShellWindow()) is null, "le Bureau");
+            });
+
             Check.Run("fermer depuis le plan ferme l'application", () =>
             {
                 board.Close(entryA);
@@ -357,5 +424,6 @@ internal static class IntegrationTests
         Settle();
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern nint GetShellWindow();
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(nint window, int command);
 }

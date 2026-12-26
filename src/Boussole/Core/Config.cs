@@ -65,6 +65,13 @@ public sealed class AppConfig
 
     /// <summary>Vrai une fois la présentation du premier lancement vue.</summary>
     public bool Welcomed { get; set; }
+
+    /// <summary>Applications à quitter complètement quand on les ferme, au lieu de les laisser en arrière-plan.</summary>
+    public List<string> QuitFully { get; set; } = [];
+
+    /// <summary>Demander à GitHub, au démarrage, s'il existe une version plus récente.</summary>
+    public bool CheckUpdates { get; set; } = true;
+
     public HotkeyModifiers Modifiers { get; set; } = HotkeyModifiers.CtrlAlt;
     public bool EdgeNavigation { get; set; }
     public int EdgeDelayMs { get; set; } = 400;

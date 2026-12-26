@@ -155,8 +155,10 @@ internal sealed class MapEditor
             var blocked = _board.IsBlocked(entry);
             var problem = !_board.Config.IsOpen(entry.Zone) ? "côté désactivé"
                 : handle == 0 ? "pas ouverte"
+                : _board.IsClosing(entry) ? "fermeture…"
                 : blocked ? "⚠ administrateur : déplacement refusé"
                 : !_desktop.IsShown(handle) ? "masquée (zone de notification)"
+                : _desktop.IsMinimized(handle) ? "réduite : double-clic pour la rouvrir"
                 : null;
             var state = handle == 0 ? null : audio.GetValueOrDefault(_desktop.ProcessIdOf(handle));
             tile.Update(app, title, problem, handle != 0, state?.Muted == true, blocked);

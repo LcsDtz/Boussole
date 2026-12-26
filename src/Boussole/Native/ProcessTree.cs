@@ -25,6 +25,21 @@ public sealed class ProcessTree(IReadOnlyDictionary<int, (int Parent, string Nam
         return new ProcessTree(result);
     }
 
+    public int ParentOf(int processId) => processes.TryGetValue(processId, out var p) ? p.Parent : 0;
+
+    /// <summary>Ce processus et tous ceux qu'il a lancés, directement ou non.</summary>
+    public IReadOnlySet<int> FamilyOf(int processId)
+    {
+        var family = new HashSet<int> { processId };
+        for (var grew = true; grew;)
+        {
+            grew = false;
+            foreach (var (id, process) in processes)
+                if (family.Contains(process.Parent) && family.Add(id)) grew = true;
+        }
+        return family;
+    }
+
     public string NameOf(int processId) => processes.TryGetValue(processId, out var p) ? p.Name : "";
 
     /// <summary>

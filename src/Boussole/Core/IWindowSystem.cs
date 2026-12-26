@@ -3,6 +3,12 @@ namespace Boussole.Core;
 public sealed record WindowInfo(
     nint Handle, string Title, string ProcessName, string ClassName, int ProcessId, string AppId = "");
 
+/// <summary>
+/// Une application en cours : le processus de sa fenêtre et son processus principal, avec leur heure de départ, car
+/// Windows réutilise les numéros. « Key » la reconnaît d'une fois sur l'autre.
+/// </summary>
+public sealed record RunningApp(string Key, string Name, IReadOnlyList<(int Id, long Started, string Path)> Processes);
+
 /// <summary>Ce que le plan attend de Windows. Remplacé par un faux dans les tests.</summary>
 public interface IWindowSystem
 {
@@ -80,6 +86,26 @@ public interface IWindowSystem
     void Focus(nint handle);
     void FocusDesktop();
 
-    /// <summary>Demande à la fenêtre de se fermer, comme sa croix.</summary>
-    void Close(nint handle);
+    /// <summary>Demande à la fenêtre de se fermer, comme sa croix. Faux si Windows refuse (fenêtre administrateur).</summary>
+    bool Close(nint handle);
+
+    /// <summary>
+    /// L'application derrière une fenêtre, si on a le droit de la quitter complètement. Rien pour l'Explorateur, les
+    /// navigateurs et les programmes de Windows : ils ont d'autres raisons de continuer à tourner.
+    /// </summary>
+    RunningApp? AppOf(nint handle);
+
+    bool IsRunning(RunningApp app);
+
+    /// <summary>Vrai s'il lui reste une fenêtre, même réduite ou sur un autre bureau.</summary>
+    bool HasWindows(RunningApp app);
+
+    /// <summary>
+    /// Lui demande de se terminer, comme le ferait Windows en s'éteignant : elle peut enregistrer. Rend l'application
+    /// avec tous ses assistants : une fois le programme principal terminé, on ne saurait plus lesquels sont à lui.
+    /// </summary>
+    RunningApp AskToQuit(RunningApp app);
+
+    /// <summary>L'arrête sans lui demander son avis.</summary>
+    void Quit(RunningApp app);
 }

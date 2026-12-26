@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Media;
 using System.Windows;
@@ -12,7 +13,14 @@ internal static class Program
     {
         if (args is ["--dummy", var title, .. var options])
         {
-            ShowDummy(title, options.Contains("--sound"));
+            ShowDummy(title, options);
+            return 0;
+        }
+
+        // Un assistant sans fenêtre, comme en ont Discord ou Steam.
+        if (args is ["--helper"])
+        {
+            Thread.Sleep(60_000);
             return 0;
         }
 
@@ -40,7 +48,7 @@ internal static class Program
     }
 
     /// <summary>Une fenêtre ordinaire servant de cobaye.</summary>
-    private static void ShowDummy(string title, bool sound)
+    private static void ShowDummy(string title, string[] options)
     {
         var window = new Window
         {
@@ -51,13 +59,28 @@ internal static class Program
             Top = 120 + 60 * (title[^1] - 'A'),
         };
         SoundPlayer? player = null;
-        if (sound)
+        if (options.Contains("--tray"))
+        {
+            // Comme Discord : fermer la fenêtre la cache, et le programme continue avec son assistant.
+            window.Closing += (_, e) =>
+            {
+                e.Cancel = true;
+                window.Hide();
+            };
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["--helper"]) { UseShellExecute = false });
+            // Un tout autre programme, lancé depuis celui-ci : il ne doit pas être arrêté avec lui.
+            Process.Start(new ProcessStartInfo("ping.exe", ["-n", "60", "127.0.0.1"]) { UseShellExecute = false, CreateNoWindow = true });
+        }
+        if (options.Contains("--sound"))
         {
             // Une seconde de silence en boucle suffit à créer une session audio.
             player = new SoundPlayer(SilentWave());
             player.PlayLooping();
         }
-        new Application().Run(window);
+        var app = new Application();
+        // Sourde aux demandes de Windows : il faudra l'arrêter.
+        if (options.Contains("--deaf")) app.SessionEnding += (_, e) => e.Cancel = true;
+        app.Run(window);
         player?.Stop();
     }
 

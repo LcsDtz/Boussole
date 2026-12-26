@@ -5,6 +5,11 @@ namespace Boussole.Tests;
 /// <summary>Un Windows imaginaire : un écran de 2000×1040 avec une barre des tâches de 40 pixels.</summary>
 internal sealed class FakeWindows : IWindowSystem
 {
+    public enum OnClose { Exits, HidesInTray, AsksFirst, Lingers }
+
+    /// <summary>Les applications qui tournent encore, par la poignée de leur fenêtre d'origine.</summary>
+    public HashSet<nint> Running { get; } = [];
+
     public sealed class Window
     {
         public required nint Handle;
@@ -13,6 +18,8 @@ internal sealed class FakeWindows : IWindowSystem
         public PixelRect Bounds;
         public bool Minimized, Maximized, Refuses;
         public bool Visible = true;
+        /// <summary>Ce que fait l'application quand on la ferme.</summary>
+        public OnClose WhenClosed;
         public string AppId = "";
         public AppLaunch? Launch;
         public string? Url;
@@ -41,6 +48,7 @@ internal sealed class FakeWindows : IWindowSystem
     {
         var window = new Window { Handle = _next++, Title = title, Process = process, Bounds = at ?? new PixelRect(100, 100, 800, 600) };
         All[window.Handle] = window;
+        Running.Add(window.Handle);
         _stack.Add(window.Handle);
         return window;
     }
@@ -125,9 +133,33 @@ internal sealed class FakeWindows : IWindowSystem
         Log.Add("bureau");
     }
 
-    public void Close(nint handle)
+    public bool Close(nint handle)
     {
-        Log.Add($"fermer {All[handle].Title} à l'écran={IsOnScreen(All[handle].Bounds)}");
-        All.Remove(handle);
+        var w = All[handle];
+        if (w.Refuses) return false;
+        Log.Add($"fermer {w.Title}");
+        if (w.WhenClosed == OnClose.HidesInTray) w.Visible = false;
+        if (w.WhenClosed is OnClose.Exits or OnClose.Lingers) All.Remove(handle);
+        if (w.WhenClosed == OnClose.Exits) Running.Remove(handle);
+        return true;
+    }
+
+    public RunningApp? AppOf(nint handle) => WindowMatcher.Browsers.Contains(All[handle].Process)
+        ? null
+        : new RunningApp(All[handle].Process, All[handle].Process, [((int)handle, 0, All[handle].Process)]);
+
+    public bool IsRunning(RunningApp app) => Running.Contains(app.Processes[0].Id);
+    public bool HasWindows(RunningApp app) => All.Values.Any(w => w.Visible && w.Process == app.Key);
+    public RunningApp AskToQuit(RunningApp app)
+    {
+        Log.Add($"demander à {app.Name} de quitter");
+        return app;
+    }
+
+    public void Quit(RunningApp app)
+    {
+        Log.Add($"arrêter {app.Name}");
+        Running.Remove(app.Processes[0].Id);
+        All.Remove(app.Processes[0].Id);
     }
 }
