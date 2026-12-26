@@ -18,4 +18,27 @@
     <InternalsVisibleTo Include="Atelier" />
   </ItemGroup>
 
+  <!-- Le module Stream Deck, mis en paquet et rangé dans le programme. -->
+  <PropertyGroup>
+    <StreamDeckSource>$(MSBuildThisFileDirectory)..\..\streamdeck</StreamDeckSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <StreamDeckFile Include="$(StreamDeckSource)\**\*" />
+  </ItemGroup>
+  <!-- Le dossier intermédiaire n'est connu qu'une fois la compilation commencée. -->
+  <Target Name="NameStreamDeck">
+    <PropertyGroup>
+      <StreamDeckPackage>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)Boussole.streamDeckPlugin</StreamDeckPackage>
+    </PropertyGroup>
+  </Target>
+  <Target Name="PackStreamDeck" DependsOnTargets="NameStreamDeck" Inputs="@(StreamDeckFile);$(MSBuildProjectFullPath)" Outputs="$(StreamDeckPackage)">
+    <MakeDir Directories="$(MSBuildProjectDirectory)\$(IntermediateOutputPath)" />
+    <ZipDirectory SourceDirectory="$(StreamDeckSource)" DestinationFile="$(StreamDeckPackage)" Overwrite="true" />
+  </Target>
+  <Target Name="EmbedStreamDeck" DependsOnTargets="PackStreamDeck" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <EmbeddedResource Include="$(StreamDeckPackage)" LogicalName="Boussole.streamDeckPlugin" />
+    </ItemGroup>
+  </Target>
+
 </Project>

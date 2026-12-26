@@ -29,7 +29,7 @@ internal static class UiTests
         using var dummies = new Dummies();
         var system = new Win32WindowSystem();
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var window = new MainWindow(path);
+        var window = new MainWindow(path) { LinkName = "Boussole.Essai." + Guid.NewGuid() };
         try
         {
             var a = dummies.Open("Essai A", "--sound");

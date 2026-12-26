@@ -45,6 +45,10 @@ public partial class MainWindow : Window
 
     internal Updater Updates { get; set; } = new();
 
+    /// <summary>Le canal du Stream Deck. Un autre nom dans les essais, pour ne pas répondre au vrai.</summary>
+    internal string LinkName { get; set; } = SceneLink.UsualName;
+    private SceneLink? _link;
+
     internal Board Board { get; }
     internal MapEditor Editor { get; }
     internal LaunchQueue Launches { get; }
@@ -89,7 +93,7 @@ public partial class MainWindow : Window
         WireEditor();
         WireScenes();
         BuildSettings();
-        _scenes.Refresh(_config);
+        RefreshScenes();
         Board.Changed += OnBoardChanged;
         _refreshTimer.Tick += (_, _) => OnRefreshTick();
         _edgeTimer.Tick += (_, _) => OnEdgeTick();
@@ -110,6 +114,7 @@ public partial class MainWindow : Window
         _launchTimer.Stop();
         _closeTimer.Stop();
         _updateTimer.Stop();
+        _link?.Dispose();
         _download?.Cancel();
         Launches.Cancel();
         _watcher?.Dispose();
@@ -150,6 +155,9 @@ public partial class MainWindow : Window
             SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
             _refreshTimer.Start();
             StartUpdates();
+            // Une touche peut arriver pendant une question : elle est alors ignorée, comme un raccourci.
+            _link = new SceneLink(LinkName, scene => Dispatcher.BeginInvoke(() => OnHotkey(ShortcutAction.Scene1 + scene)));
+            _link.Publish(_config);
             _edgeTimer.IsEnabled = _config.EdgeNavigation;
         }
         Editor.SetNeighbours(Neighbours());
@@ -308,6 +316,38 @@ public partial class MainWindow : Window
         };
     }
 
+    // La barre des scènes et, s'il y en a un, le Stream Deck.
+    private void RefreshScenes()
+    {
+        _scenes.Refresh(_config);
+        _link?.Publish(_config);
+    }
+
+    private void OfferStreamDeck()
+    {
+        if (!StreamDeck.IsPresent)
+        {
+            if (Question(new Question("Installe d'abord le logiciel Stream Deck",
+                    "Boussole ajoute ses touches au logiciel d'Elgato, qui n'est pas sur ce PC. Installe-le (version 7.1 ou plus), puis reviens ici.",
+                    "Ouvrir le site d'Elgato", "Plus tard")))
+                Process.Start(new ProcessStartInfo(StreamDeck.Download) { UseShellExecute = true })?.Dispose();
+            return;
+        }
+        if (!Question(new Question("Tes scènes sur le Stream Deck",
+                "1. Le logiciel Stream Deck va s'ouvrir et demander s'il faut installer « Boussole » : accepte.\n" +
+                "2. Dans sa liste de droite, fais glisser « Boussole > Scène » sur une touche. Une touche par scène.\n\n" +
+                "Chaque touche porte le nom de sa scène, et celle en place est allumée. Boussole doit être lancée.",
+                "Ajouter au Stream Deck", "Plus tard"))) return;
+        try
+        {
+            StreamDeck.Install();
+        }
+        catch (Exception e) when (e is Win32Exception or System.IO.IOException or UnauthorizedAccessException)
+        {
+            Question(new Question("Le module n'a pas pu s'ouvrir", e.Message, "D'accord", null));
+        }
+    }
+
     internal void LoadScene(int index)
     {
         if (_config.Scenes[index] is not { } scene)
@@ -422,7 +462,7 @@ public partial class MainWindow : Window
         if (_config.Scenes[index] is not { } scene || AskName("Renommer la scène", scene.Name) is not { } name) return;
         scene.Name = name;
         Save();
-        _scenes.Refresh(_config);
+        RefreshScenes();
     }
 
     private void DeleteScene(int index)
@@ -433,7 +473,7 @@ public partial class MainWindow : Window
         _config.Scenes[index] = null;
         if (_config.ActiveScene == index) _config.ActiveScene = -1;
         Save();
-        _scenes.Refresh(_config);
+        RefreshScenes();
     }
 
     // ----- Carte -----
@@ -573,6 +613,7 @@ public partial class MainWindow : Window
     private void BuildSettings()
     {
         ShortcutsButton.Click += (_, _) => EditShortcuts();
+        StreamDeckButton.Click += (_, _) => OfferStreamDeck();
         HelpButton.Click += (_, _) => ShowWelcome();
         InstallButton.Click += (_, _) => ShowWelcome();
         RefreshInstallButton();
@@ -701,7 +742,7 @@ public partial class MainWindow : Window
         _hotkeys?.Unregister();
         Dialogs.Show(new ShortcutsWindow(_config), this);
         ApplyShortcuts();
-        _scenes.Refresh(_config);
+        RefreshScenes();
         Save();
     }
 
@@ -932,7 +973,7 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             Editor.Rebuild();
-            _scenes.Refresh(_config);
+            RefreshScenes();
         });
     }
 

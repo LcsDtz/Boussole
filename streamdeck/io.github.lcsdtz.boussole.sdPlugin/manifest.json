@@ -1,0 +1,29 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "Name": "Boussole",
+  "UUID": "io.github.lcsdtz.boussole",
+  "Version": "1.1.0.0",
+  "Author": "LcsDtz",
+  "Description": "Change de scène Boussole d'une touche. Chaque touche porte le nom de sa scène, celle en place est allumée.",
+  "URL": "https://github.com/LcsDtz/Boussole",
+  "Icon": "images/boussole",
+  "Category": "Boussole",
+  "CategoryIcon": "images/categorie",
+  "CodePath": "plugin.js",
+  "Nodejs": { "Version": "24" },
+  "SDKVersion": 2,
+  "Software": { "MinimumVersion": "7.1" },
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Actions": [
+    {
+      "Name": "Scène",
+      "UUID": "io.github.lcsdtz.boussole.scene",
+      "Icon": "images/scene",
+      "Tooltip": "Met en place une scène enregistrée dans Boussole",
+      "PropertyInspectorPath": "reglages.html",
+      "Controllers": ["Keypad"],
+      "SupportedInMultiActions": true,
+      "States": [{ "Image": "images/touche", "TitleAlignment": "bottom", "FontSize": 11 }]
+    }
+  ]
+}

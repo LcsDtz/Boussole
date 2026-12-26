@@ -47,7 +47,7 @@ internal static class Icon
         foreach (var image in images) writer.Write(image);
     }
 
-    private static byte[] Png(BitmapSource image)
+    public static byte[] Png(BitmapSource image)
     {
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));

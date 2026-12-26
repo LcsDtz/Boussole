@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Scène Boussole</title>
+<style>
+  body { margin: 0; padding: 8px 12px; background: #2d2d2d; color: #d8d8d8; font: 12px "Segoe UI", sans-serif; }
+  label { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 8px; }
+  select { height: 28px; padding: 0 6px; border: 0; border-radius: 3px; background: #3d3d3d; color: inherit; font: inherit; }
+  select:focus-visible { outline: 2px solid #a97ff0; }
+  p { margin: 10px 0 0 98px; color: #a8a8a8; line-height: 1.5; }
+</style>
+</head>
+<body>
+<label>Scène <select id="scene"></select></label>
+<p id="help"></p>
+<script>
+  const list = document.getElementById('scene');
+  const help = document.getElementById('help');
+  let settings = {};
+
+  function fill(names, running) {
+    list.replaceChildren(...[0, 1, 2, 3, 4].map((index) => new Option(`${index + 1}. ${names[index] ?? (running ? 'vide' : 'scène ' + (index + 1))}`, index)));
+    list.value = settings.scene ?? 0;
+    help.textContent = running
+      ? 'Les scènes s\'enregistrent en haut de la carte de Boussole.'
+      : 'Lance Boussole pour voir le nom de tes scènes.';
+  }
+
+  window.connectElgatoStreamDeckSocket = (port, uuid, event, info, actionInfo) => {
+    const { action, payload } = JSON.parse(actionInfo);
+    settings = payload.settings ?? {};
+    fill([], false);
+    const socket = new WebSocket(`ws://127.0.0.1:${port}`);
+    socket.onopen = () => {
+      socket.send(JSON.stringify({ event, uuid }));
+      socket.send(JSON.stringify({ event: 'getSettings', context: uuid }));
+      socket.send(JSON.stringify({ event: 'sendToPlugin', action, context: uuid, payload: { names: true } }));
+    };
+    let names = [];
+    let running = false;
+    socket.onmessage = ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.event === 'didReceiveSettings') settings = message.payload.settings ?? {};
+      else if (message.event === 'sendToPropertyInspector') ({ names, running } = message.payload);
+      else return;
+      fill(names, running);
+    };
+    list.onchange = () => {
+      settings = { ...settings, scene: Number(list.value) };
+      socket.send(JSON.stringify({ event: 'setSettings', context: uuid, payload: settings }));
+    };
+  };
+</script>
+</body>
+</html>
