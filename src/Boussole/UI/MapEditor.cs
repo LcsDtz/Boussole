@@ -17,6 +17,7 @@ internal sealed class MapEditor
     private readonly Board _board;
     private readonly Grid _surface;
     private readonly AudioMixer _mixer;
+    private readonly WindowMuter _muter;
     private readonly Dictionary<Zone, ZoneCard> _cards = [];
     private readonly Rectangle _view = new()
     {
@@ -49,13 +50,14 @@ internal sealed class MapEditor
     public event Action? LockRequested;
     public event Action<Zone>? SideRequested;
 
-    public MapEditor(IDesktop desktop, Board board, Grid surface, Grid map, Canvas overlay, AudioMixer mixer, double aspect)
+    public MapEditor(IDesktop desktop, Board board, Grid surface, Grid map, Canvas overlay, AudioMixer mixer, WindowMuter muter, double aspect)
     {
         _desktop = desktop;
         _board = board;
         _view.SetResourceReference(Shape.StrokeProperty, "Accent");
         _surface = surface;
         _mixer = mixer;
+        _muter = muter;
 
         (Zone Zone, int Row, int Column)[] places =
             [(Zone.Up, 0, 1), (Zone.Left, 1, 0), (Zone.Center, 1, 1), (Zone.Right, 1, 2), (Zone.Down, 2, 1)];
@@ -78,10 +80,23 @@ internal sealed class MapEditor
         Sound.VolumeChosen += (entry, level) => WithProcess(entry, id => _mixer.SetVolume(id, level));
         Sound.MuteChosen += (entry, muted) =>
         {
+            if (BrowserTabs.Supports(entry.ProcessName)) WindowMuteRequested?.Invoke(entry, muted);
+            else WithProcess(entry, id => _mixer.SetMuted(id, muted));
+            UpdateStates();
+        };
+        Sound.AllChosen += (entry, muted) =>
+        {
             WithProcess(entry, id => _mixer.SetMuted(id, muted));
             UpdateStates();
         };
     }
+
+    /// <summary>Couper ou rétablir une seule fenêtre de navigateur.</summary>
+    public event Action<WindowEntry, bool>? WindowMuteRequested;
+
+    // Rien pour les applications que Windows sait déjà distinguer.
+    private MuteStatus? WindowMuteOf(WindowEntry entry) =>
+        BrowserTabs.Supports(entry.ProcessName) ? _muter.StatusOf(_board.HandleOf(entry)) : null;
 
     /// <summary>Donne aux miniatures les proportions de l'écran utilisé.</summary>
     public void SetAspect(double aspect)
@@ -161,8 +176,9 @@ internal sealed class MapEditor
                 : _desktop.IsMinimized(handle) ? "réduite : double-clic pour la rouvrir"
                 : null;
             var state = handle == 0 ? null : audio.GetValueOrDefault(_desktop.ProcessIdOf(handle));
-            tile.Update(app, title, problem, handle != 0, state?.Muted == true, blocked);
-            if (Sound.Entry?.Id == entry.Id) Sound.Update(state);
+            var alone = WindowMuteOf(entry);
+            tile.Update(app, title, problem, handle != 0, state?.Muted == true || alone is not (null or MuteStatus.None), blocked);
+            if (Sound.Entry?.Id == entry.Id) Sound.Update(state, alone);
         }
     }
 
@@ -197,7 +213,7 @@ internal sealed class MapEditor
             var window = _board.HandleOf(entry);
             var id = window == 0 ? 0 : _desktop.ProcessIdOf(window);
             var audio = window == 0 ? null : _mixer.Read([id]).GetValueOrDefault(id);
-            Sound.Open(entry, _desktop.AppNameOf(window, entry.ProcessName), tile.SoundButton, audio);
+            Sound.Open(entry, _desktop.AppNameOf(window, entry.ProcessName), tile.SoundButton, audio, WindowMuteOf(entry));
         };
         return tile;
     }

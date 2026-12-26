@@ -36,6 +36,9 @@ public partial class MainWindow : Window
     private Direction? _heldEdge;
     private bool _released;
     private bool _asking;
+    private readonly BrowserTabs _tabs;
+    private readonly WindowMuter _muter;
+    private Task _muting = Task.CompletedTask;
 
     internal Board Board { get; }
     internal MapEditor Editor { get; }
@@ -63,7 +66,9 @@ public partial class MainWindow : Window
         Ask = question => Dialogs.Ask(this, question);
         AskName = (title, initial) => Dialogs.Name(this, title, initial);
         Board = new Board(_windows, _config);
-        Editor = new MapEditor(_windows, Board, Surface, Map, Overlay, new AudioMixer(), ScreenAspect());
+        _tabs = new BrowserTabs(_windows.Focus);
+        _muter = new WindowMuter(_tabs);
+        Editor = new MapEditor(_windows, Board, Surface, Map, Overlay, new AudioMixer(), _muter, ScreenAspect());
         Launches = new LaunchQueue(Board, launch => Start(launch));
         Closings = new CloseQueue(Board, _windows, MayQuit);
         Closings.StillOpen += entry =>
@@ -169,6 +174,7 @@ public partial class MainWindow : Window
 
     private void OnActivated(nint window)
     {
+        if (_tabs.Caused(window)) return;
         Board.HandleActivated(window);
         // Activer une fenêtre rangée lance un glissement vers son écran.
         if (Board.Camera.Moving) StartMotion();
@@ -453,6 +459,7 @@ public partial class MainWindow : Window
         // Reporte sur la carte les fenêtres bougées à la main, une fois le bouton relâché.
         else if (!MouseButtonDown) Board.Capture();
         if (WindowState != WindowState.Minimized) Editor.UpdateStates();
+        _ = ApplyMutes();
 
         ElevateButton.Visibility = !AppLauncher.IsElevated && _config.Windows.Any(Board.IsBlocked)
             ? Visibility.Visible
@@ -466,8 +473,50 @@ public partial class MainWindow : Window
         Editor.MoveRequested += (entry, zone, rect) => Change(() => Board.Move(entry, zone, rect));
         Editor.RemoveRequested += entry => Change(() => Board.Remove(entry));
         Editor.CloseRequested += CloseApp;
+        Editor.WindowMuteRequested += MuteWindow;
         Editor.LockRequested += () => Change(() => Board.SetLock(!_config.LockCenter));
         Editor.SideRequested += side => Change(() => Board.SetSide(side, !_config.IsOpen(side)));
+    }
+
+    // ----- Son d'une seule fenêtre de navigateur -----
+
+    private async void MuteWindow(WindowEntry entry, bool muted)
+    {
+        var window = Board.HandleOf(entry);
+        if (window == 0) return;
+        _muter.SetMuted(window, muted);
+        await _muting;
+        await ApplyMutes();
+        if (_released || !muted || _muter.StatusOf(window) != MuteStatus.Locked) return;
+
+        _muter.SetMuted(window, false);
+        Editor.Sound.Close();
+        Editor.UpdateStates();
+        var name = _windows.AppNameOf(window, entry.ProcessName);
+        if (!Question(new Question($"{name} doit d'abord l'autoriser",
+                $"Pour couper une seule fenêtre, {name} a une option à activer une fois, pour tous tes profils :\n\n" +
+                $"1. Colle cette adresse dans la barre d'adresse de {name} :\n    {BrowserTabs.ChromeOption}\n" +
+                "2. À côté de « Tab audio muting UI control », choisis « Enabled » (Activé).\n" +
+                "3. Clique sur « Relaunch » (Relancer) en bas : tes onglets reviennent.\n\n" +
+                "En attendant, « Couper toutes ses fenêtres » marche toujours.",
+                "Copier l'adresse", "Plus tard"))) return;
+        try
+        {
+            Clipboard.SetText(BrowserTabs.ChromeOption);
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Le presse-papiers est tenu par un autre programme : l'adresse était écrite dans la question.
+        }
+    }
+
+    // À part : un navigateur lent à répondre ne doit pas figer Boussole.
+    private async Task ApplyMutes()
+    {
+        if (!_muter.Busy || !_muting.IsCompleted) return;
+        _muting = Task.Run(_muter.Apply);
+        await _muting;
+        if (!_released) Editor.UpdateStates();
     }
 
     // ----- Fermeture des applications -----

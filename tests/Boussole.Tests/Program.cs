@@ -33,10 +33,16 @@ internal static class Program
             return 0;
         }
 
-        UnitTests.Run();
-        SceneTests.Run();
+        // Pour lancer plusieurs séries à la fois : une seule fait les essais de logique.
+        if (!args.Contains("--no-logic"))
+        {
+            UnitTests.Run();
+            SceneTests.Run();
+            TabSoundTests.Logic();
+        }
         // Ouvre un Chrome jetable à deux profils (environ une minute).
         if (args.Contains("--chrome")) ChromeTests.Run();
+        if (Array.IndexOf(args, "--tabs") is >= 0 and var at) TabSoundTests.Run(at + 1 < args.Length ? args[at + 1] : "");
         if (args.Contains("--windows"))
         {
             IntegrationTests.Run();
